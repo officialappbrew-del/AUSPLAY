@@ -326,9 +326,19 @@ Open `http://localhost:5173`.
 ## Hosting notes
 
 - Keep the Render database and backend in the same region where possible.
+- The current migration adds partial indexes for the finished-game history scans used by
+  the virtual-games catalogue and round feed. The documented Render start command runs
+  `alembic upgrade head` before starting the API, so this migration is applied on deploy.
+- Avoid raising the SQLAlchemy connection-pool limits without checking the database's
+  connection budget and the number of backend workers; a larger pool can overload the
+  database instead of improving response times.
 - A sleeping/free web service may take time to wake and can interrupt WebSocket
   connections. The client reconnects, but use an always-on service for reliable live
   matches.
+- Check backend logs for `Slow database statement` (250 ms or longer) and `HTTP
+  request` (500 ms or longer, or any 5xx) warnings when investigating latency. They
+  include duration and connection-pool usage without logging SQL text or parameters.
+  Use production query plans before adding indexes or changing pool limits.
 - Back up the PostgreSQL database and restrict access to its connection URL.
 - Before production launch, use migrations, configure backups/monitoring, and review
   authentication, moderation, privacy, and applicable compliance requirements.

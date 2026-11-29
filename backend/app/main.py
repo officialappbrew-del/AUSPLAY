@@ -11,7 +11,8 @@ import ssl
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
-from typing import Literal
+from time import perf_counter
+from typing import Any, Literal
 
 from fastapi import (
     Cookie,
@@ -28,7 +29,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import httpx
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, case, delete, func, literal, select, tuple_, union_all, update
+from sqlalchemy import and_, case, delete, event, func, literal, select, tuple_, union_all, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, aliased
 
@@ -44,7 +45,7 @@ from . import (
     solo_games,
     whot,
 )
-from .db import SessionLocal, get_db
+from .db import SessionLocal, engine, get_db
 from .realtime import RoomUpdateManager
 from .security import hash_password, make_token, read_token, verify_password
 from .security import read_token_version
@@ -52,6 +53,36 @@ from .security import read_token_version
 app = FastAPI(title="AusPlay API")
 logger = logging.getLogger(__name__)
 room_updates = RoomUpdateManager()
+SLOW_REQUEST_WARNING_MS = 500
+SLOW_QUERY_WARNING_MS = 250
+
+
+def _checked_out_connections() -> int:
+    checkedout = getattr(engine.pool, "checkedout", None)
+    return int(checkedout()) if callable(checkedout) else 0
+
+
+def _start_query_timer(*event_args: Any) -> None:
+    context = event_args[4]
+    context._ausplay_query_started_at = perf_counter()
+
+
+def _log_slow_query(*event_args: Any) -> None:
+    context = event_args[4]
+    started_at = getattr(context, "_ausplay_query_started_at", None)
+    if started_at is None:
+        return
+    duration_ms = (perf_counter() - started_at) * 1000
+    if duration_ms >= SLOW_QUERY_WARNING_MS:
+        logger.warning(
+            "Slow database statement duration_ms=%.1f pool_checked_out=%s",
+            duration_ms,
+            _checked_out_connections(),
+        )
+
+
+event.listen(engine, "before_cursor_execute", _start_query_timer)
+event.listen(engine, "after_cursor_execute", _log_slow_query)
 AUTH_COOKIE_NAME = "ausplay_session"
 AUTH_COOKIE_MAX_AGE = 12 * 60 * 60
 cors_origins = [
@@ -77,6 +108,30 @@ app.add_middleware(
     allow_credentials=True,
 )
 bearer = HTTPBearer(auto_error=False)
+
+
+@app.middleware("http")
+async def log_request_timing(request: Request, call_next):
+    started_at = perf_counter()
+    response = None
+    try:
+        response = await call_next(request)
+        return response
+    finally:
+        duration_ms = (perf_counter() - started_at) * 1000
+        status_code = response.status_code if response is not None else 500
+        if duration_ms >= SLOW_REQUEST_WARNING_MS or status_code >= 500:
+            route = request.scope.get("route")
+            route_path = getattr(route, "path", request.url.path)
+            logger.warning(
+                "HTTP request method=%s route=%s status=%s duration_ms=%.1f "
+                "pool_checked_out=%s",
+                request.method,
+                route_path,
+                status_code,
+                duration_ms,
+                _checked_out_connections(),
+            )
 
 
 @app.middleware("http")
@@ -2539,7 +2594,11 @@ def _open_or_rotate_virtual_round(
     slot_number: int,
     records: list[dict],
     virtual_round: models.VirtualRound | None,
+    open_source_ids_cache: dict[tuple[str, int], set[int | None]],
+    source_usage_counts_cache: dict[tuple[str, int], dict[int | None, int]],
+    next_demo_id_cache: dict[str, int],
 ) -> models.VirtualRound:
+    cache_key = (game_id, participant_count)
     history = [
         record for record in records
         if record["game_id"] == game_id
@@ -2553,36 +2612,45 @@ def _open_or_rotate_virtual_round(
         if simulation_ends_at > _as_utc(models.now()):
             return virtual_round
         _settle_virtual_round(db, virtual_round)
+        db.flush()
+        if not virtual_round.is_demo and cache_key in open_source_ids_cache:
+            open_source_ids_cache[cache_key].discard(virtual_round.source_game_id)
 
-    db.flush()
-    open_source_ids = set(db.scalars(
-        select(models.VirtualRound.source_game_id).where(
-            models.VirtualRound.status == "open",
-            models.VirtualRound.is_demo.is_(False),
-            models.VirtualRound.game_id == game_id,
-            models.VirtualRound.participant_count == participant_count,
-        )
-    ).all())
-    available_history = [
-        record for record in history
-        if record["source_game_id"] not in open_source_ids
-    ]
-    if len(history) >= 10 and available_history:
-        source_usage_counts = {
-            source_game_id: count
-            for source_game_id, count in db.execute(
-                select(
-                    models.VirtualRound.source_game_id,
-                    func.count(models.VirtualRound.id),
-                )
-                .where(
+    if len(history) >= 10:
+        if cache_key not in open_source_ids_cache:
+            open_source_ids_cache[cache_key] = set(db.scalars(
+                select(models.VirtualRound.source_game_id).where(
+                    models.VirtualRound.status == "open",
                     models.VirtualRound.is_demo.is_(False),
                     models.VirtualRound.game_id == game_id,
                     models.VirtualRound.participant_count == participant_count,
                 )
-                .group_by(models.VirtualRound.source_game_id)
-            ).all()
-        }
+            ).all())
+        available_history = [
+            record for record in history
+            if record["source_game_id"] not in open_source_ids_cache[cache_key]
+        ]
+    else:
+        available_history = []
+
+    if available_history:
+        if cache_key not in source_usage_counts_cache:
+            source_usage_counts_cache[cache_key] = {
+                source_game_id: count
+                for source_game_id, count in db.execute(
+                    select(
+                        models.VirtualRound.source_game_id,
+                        func.count(models.VirtualRound.id),
+                    )
+                    .where(
+                        models.VirtualRound.is_demo.is_(False),
+                        models.VirtualRound.game_id == game_id,
+                        models.VirtualRound.participant_count == participant_count,
+                    )
+                    .group_by(models.VirtualRound.source_game_id)
+                ).all()
+            }
+        source_usage_counts = source_usage_counts_cache[cache_key]
         source = min(
             available_history,
             key=lambda record: (
@@ -2605,14 +2673,23 @@ def _open_or_rotate_virtual_round(
             opened_at=models.now(),
             closes_at=models.now() + timedelta(seconds=VIRTUAL_BETTING_SECONDS),
         )
+        open_source_ids_cache[cache_key].add(source["source_game_id"])
+        source_usage_counts[source["source_game_id"]] = (
+            source_usage_counts.get(source["source_game_id"], 0) + 1
+        )
     else:
-        prior_demo_ids = db.scalars(
-            select(models.VirtualRound.source_game_id).where(
-                models.VirtualRound.is_demo.is_(True),
-                models.VirtualRound.game_id == game_id,
-            )
-        ).all()
-        next_demo_id = min([0, *[demo_id or 0 for demo_id in prior_demo_ids]]) - 1
+        if game_id not in next_demo_id_cache:
+            prior_demo_ids = db.scalars(
+                select(models.VirtualRound.source_game_id).where(
+                    models.VirtualRound.is_demo.is_(True),
+                    models.VirtualRound.game_id == game_id,
+                )
+            ).all()
+            next_demo_id_cache[game_id] = min(
+                [0, *[demo_id or 0 for demo_id in prior_demo_ids]]
+            ) - 1
+        next_demo_id = next_demo_id_cache[game_id]
+        next_demo_id_cache[game_id] -= 1
         demo_outcomes = [
             *[f"player_{index}" for index in range(1, participant_count + 1)],
             "draw",
@@ -2633,7 +2710,6 @@ def _open_or_rotate_virtual_round(
             closes_at=models.now() + timedelta(seconds=VIRTUAL_BETTING_SECONDS),
         )
     db.add(virtual_round)
-    db.flush()
     return virtual_round
 
 
@@ -2704,13 +2780,6 @@ def get_virtual_games(
     user: models.User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    wallet_user = db.scalar(
-        select(models.User)
-        .where(models.User.id == user.id)
-        .with_for_update()
-    )
-    if wallet_user is None:
-        raise HTTPException(401, "Not authenticated")
     records = _completed_historical_records(db)
     history_counts = Counter(
         (record["game_id"], record["participant_count"])
@@ -2747,6 +2816,9 @@ def get_virtual_games(
             .with_for_update()
         ).all()
     }
+    open_source_ids_cache: dict[tuple[str, int], set[int | None]] = {}
+    source_usage_counts_cache: dict[tuple[str, int], dict[int | None, int]] = {}
+    next_demo_id_cache: dict[str, int] = {}
     try:
         virtual_rounds = [
             _open_or_rotate_virtual_round(
@@ -2756,9 +2828,14 @@ def get_virtual_games(
                 slot_number,
                 records,
                 existing_rounds.get((game_id, participant_count, slot_number)),
+                open_source_ids_cache,
+                source_usage_counts_cache,
+                next_demo_id_cache,
             )
             for game_id, participant_count, slot_number in round_keys
         ]
+        # Keep loaded round fields available while building the response after commit.
+        db.expire_on_commit = False
         db.commit()
     except IntegrityError:
         logger.exception("Could not initialize virtual-game rounds")

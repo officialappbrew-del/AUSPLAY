@@ -8,7 +8,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from fastapi import HTTPException
-from sqlalchemy import create_engine, func, select
+from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from starlette.requests import Request
@@ -229,6 +229,33 @@ class VirtualGameTests(unittest.TestCase):
             ).total_seconds(),
             main.VIRTUAL_SIMULATION_SECONDS,
         )
+
+    def test_virtual_round_bootstrap_uses_bounded_database_statements(self):
+        statement_count = 0
+
+        def count_statement(*statement_args: object):
+            nonlocal statement_count
+            if len(statement_args) > 2 and statement_args[2]:
+                statement_count += 1
+
+        with self.session_factory() as db:
+            player = db.get(models.User, self.predictor_id)
+            event.listen(self.engine, "before_cursor_execute", count_statement)
+            try:
+                feed = main.get_virtual_games(player, db)
+                initial_statement_count = statement_count
+                statement_count = 0
+                refreshed_feed = main.get_virtual_games(player, db)
+            finally:
+                event.remove(self.engine, "before_cursor_execute", count_statement)
+
+        self.assertEqual(
+            len(feed["active_rounds"]),
+            len(main.VIRTUAL_GAME_LABELS) * main.VIRTUAL_SET_COUNT,
+        )
+        self.assertEqual(len(refreshed_feed["active_rounds"]), len(feed["active_rounds"]))
+        self.assertLess(initial_statement_count, 150)
+        self.assertLess(statement_count, 30)
 
     def test_round_locks_during_simulation_then_reveals_and_rotates_players(self):
         with self.session_factory() as db:

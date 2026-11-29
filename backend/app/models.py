@@ -346,6 +346,14 @@ class GameDispute(Base):
 
 class DraughtsGame(Base):
     __tablename__ = "draughts_games"
+    __table_args__ = (
+        Index(
+            "ix_draughts_games_finished_updated_at",
+            "updated_at",
+            postgresql_where=text("status = 'finished'"),
+            sqlite_where=text("status = 'finished'"),
+        ),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     room_id: Mapped[int] = mapped_column(ForeignKey("practice_rooms.id"), unique=True)
     red_player_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
@@ -359,6 +367,14 @@ class DraughtsGame(Base):
 
 class ChessGame(Base):
     __tablename__ = "chess_games"
+    __table_args__ = (
+        Index(
+            "ix_chess_games_finished_updated_at",
+            "updated_at",
+            postgresql_where=text("status = 'finished'"),
+            sqlite_where=text("status = 'finished'"),
+        ),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     room_id: Mapped[int] = mapped_column(ForeignKey("practice_rooms.id"), unique=True)
     white_player_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
@@ -385,6 +401,14 @@ class ChessGameEvent(Base):
 
 class GolfGame(Base):
     __tablename__ = "golf_games"
+    __table_args__ = (
+        Index(
+            "ix_golf_games_finished_updated_at",
+            "updated_at",
+            postgresql_where=text("status = 'finished'"),
+            sqlite_where=text("status = 'finished'"),
+        ),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     room_id: Mapped[int] = mapped_column(ForeignKey("practice_rooms.id"), unique=True)
     state: Mapped[dict[str, Any]] = mapped_column(JSON)
@@ -409,6 +433,14 @@ class GolfGameEvent(Base):
 
 class PoloGame(Base):
     __tablename__ = "polo_games"
+    __table_args__ = (
+        Index(
+            "ix_polo_games_finished_updated_at",
+            "updated_at",
+            postgresql_where=text("status = 'finished'"),
+            sqlite_where=text("status = 'finished'"),
+        ),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     room_id: Mapped[int] = mapped_column(ForeignKey("practice_rooms.id"), unique=True)
     state: Mapped[dict[str, Any]] = mapped_column(JSON)
@@ -433,6 +465,14 @@ class PoloGameEvent(Base):
 
 class SnookerGame(Base):
     __tablename__ = "snooker_games"
+    __table_args__ = (
+        Index(
+            "ix_snooker_games_finished_updated_at",
+            "updated_at",
+            postgresql_where=text("status = 'finished'"),
+            sqlite_where=text("status = 'finished'"),
+        ),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     room_id: Mapped[int] = mapped_column(ForeignKey("practice_rooms.id"), unique=True)
     state: Mapped[dict[str, Any]] = mapped_column(JSON)
@@ -470,6 +510,14 @@ class PracticeGameEvent(Base):
 
 class LudoGame(Base):
     __tablename__ = "ludo_games"
+    __table_args__ = (
+        Index(
+            "ix_ludo_games_finished_updated_at",
+            "updated_at",
+            postgresql_where=text("status = 'finished'"),
+            sqlite_where=text("status = 'finished'"),
+        ),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     room_id: Mapped[int] = mapped_column(ForeignKey("practice_rooms.id"), unique=True)
     state: Mapped[dict[str, Any]] = mapped_column(JSON)
@@ -494,6 +542,14 @@ class LudoGameEvent(Base):
 
 class WhotGame(Base):
     __tablename__ = "whot_games"
+    __table_args__ = (
+        Index(
+            "ix_whot_games_finished_updated_at",
+            "updated_at",
+            postgresql_where=text("status = 'finished'"),
+            sqlite_where=text("status = 'finished'"),
+        ),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     room_id: Mapped[int] = mapped_column(ForeignKey("practice_rooms.id"), unique=True)
     state: Mapped[dict[str, Any]] = mapped_column(JSON)

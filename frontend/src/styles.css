@@ -462,8 +462,9 @@ textarea { width:100%; min-height:96px; resize:vertical; border-radius:8px; bord
 .whot-player { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:20px; }
 .whot-hand { display:flex; flex-wrap:wrap; gap:10px; width:100%; }
 .whot-hand .whot-card { width:68px; min-height:92px; }
-.whot-pagination { display:flex; align-items:center; justify-content:center; gap:12px; width:100%; }
-.whot-pagination span { color:var(--muted); font-size:14px; }
+.whot-hand-controls { display:flex; align-items:center; justify-content:center; gap:12px; width:100%; }
+.whot-hand-controls span { color:var(--muted); font-size:14px; }
+.whot-hand-controls .whot-page-arrow { display:grid; place-items:center; width:32px; height:32px; min-height:32px; padding:0; border-radius:50%; font-size:22px; line-height:1; }
 .toast-notification { position:fixed; z-index:200; top:calc(16px + env(safe-area-inset-top,0px)); left:50%; width:min(440px,calc(100vw - 32px)); transform:translateX(-50%); border:1px solid var(--border-strong); border-radius:12px; padding:13px 18px; background:var(--surface-raised); color:var(--text); box-shadow:0 10px 32px #0008; text-align:center; font-size:14px; font-weight:600; }
 .notice { border:1px solid var(--border-strong); border-radius:10px; padding:14px 18px; color:var(--text); background:var(--surface); }
 .auth { max-width:420px; margin:48px 0 96px; display:flex; flex-direction:column; gap:20px; }

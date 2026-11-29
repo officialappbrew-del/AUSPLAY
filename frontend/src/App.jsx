@@ -540,10 +540,15 @@ function PracticeRoomChat({ token, roomId, username }) {
     };
 
     void refresh();
-    const interval = window.setInterval(() => { void refresh(); }, 2500);
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    const interval = window.setInterval(refreshWhenVisible, 2500);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
     return () => {
       stopped = true;
       window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
     };
   }, [token, roomId, username]);
 
@@ -1568,8 +1573,15 @@ function TurnElapsedTime({ startedAt }) {
   const [clock, setClock] = useState(Date.now());
 
   useEffect(() => {
-    const timer = window.setInterval(() => setClock(Date.now()), 1000);
-    return () => window.clearInterval(timer);
+    const updateClockWhenVisible = () => {
+      if (document.visibilityState === "visible") setClock(Date.now());
+    };
+    const timer = window.setInterval(updateClockWhenVisible, 1000);
+    document.addEventListener("visibilitychange", updateClockWhenVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", updateClockWhenVisible);
+    };
   }, []);
 
   const startedAtMs = Date.parse(startedAt);
@@ -1889,12 +1901,24 @@ function VirtualGamesWorkspace({ session, games, onLogin }) {
           if (!stopped) setError(requestError.message);
         });
     }
-    const refreshTimer = window.setInterval(() => void refresh(true), 5000);
-    const clockTimer = window.setInterval(() => setClock(Date.now()), 1000);
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") {
+        setClock(Date.now());
+        void refresh(true);
+      }
+    };
+    const refreshTimer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refresh(true);
+    }, 5000);
+    const clockTimer = window.setInterval(() => {
+      if (document.visibilityState === "visible") setClock(Date.now());
+    }, 1000);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
     return () => {
       stopped = true;
       window.clearInterval(refreshTimer);
       window.clearInterval(clockTimer);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
     };
   }, [session?.token]);
 
@@ -3113,6 +3137,9 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
   const viewerHand = state.players.find((player) => player.user_id === viewer.user_id)?.hand || [];
   const handPageCount = Math.ceil(viewerHand.length / WHOT_HAND_PAGE_SIZE);
   const visibleHandPage = Math.min(handPage, Math.max(0, handPageCount - 1));
+  useEffect(() => {
+    setHandPage((page) => Math.min(page, Math.max(0, handPageCount - 1)));
+  }, [handPageCount]);
   const hasPlayableWhot = state.players
     .find((player) => player.user_id === viewer.user_id)
     ?.hand.some((card) => card.number === 20 && legalMoves.includes(card.id));
@@ -3190,9 +3217,33 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
               <PlayerProfileLink username={players[player.user_id]} />
               {player.user_id === viewer.user_id ? " (you)" : ""}
             </strong>
-            <span>{player.card_count} cards</span>
-            {player.user_id === viewer.user_id && (
+            {player.user_id === viewer.user_id ? (
               <>
+                <div className="whot-hand-controls">
+                  {handPageCount > 1 && (
+                    <ActionButton
+                      className="link whot-page-arrow"
+                      onClick={() => setHandPage(Math.max(0, visibleHandPage - 1))}
+                      disabled={visibleHandPage === 0}
+                      aria-label="Show previous six cards"
+                      title="Previous six cards"
+                    >
+                      ←
+                    </ActionButton>
+                  )}
+                  <span>{player.card_count} cards</span>
+                  {handPageCount > 1 && (
+                    <ActionButton
+                      className="link whot-page-arrow"
+                      onClick={() => setHandPage(Math.min(handPageCount - 1, visibleHandPage + 1))}
+                      disabled={visibleHandPage >= handPageCount - 1}
+                      aria-label="Show next six cards"
+                      title="Next six cards"
+                    >
+                      →
+                    </ActionButton>
+                  )}
+                </div>
                 <div className="whot-hand" aria-label="Your hand">
                   {player.hand
                     .slice(
@@ -3214,33 +3265,8 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
                       );
                     })}
                 </div>
-                {player.hand.length > WHOT_HAND_PAGE_SIZE && (
-                  <nav className="whot-pagination" aria-label="Your hand pages">
-                    <ActionButton
-                      className="link"
-                      onClick={() => setHandPage((page) => Math.max(0, visibleHandPage - 1))}
-                      disabled={visibleHandPage === 0}
-                      aria-label="Show previous six cards"
-                    >
-                      Previous
-                    </ActionButton>
-                    <span>
-                      Page {visibleHandPage + 1}
-                      {" of "}
-                      {handPageCount}
-                    </span>
-                    <ActionButton
-                      className="link"
-                      onClick={() => setHandPage((page) => Math.min(handPageCount - 1, page + 1))}
-                      disabled={visibleHandPage >= handPageCount - 1}
-                      aria-label="Show next six cards"
-                    >
-                      Next
-                    </ActionButton>
-                  </nav>
-                )}
               </>
-            )}
+            ) : <span>{player.card_count} cards</span>}
           </div>
         ))}
       </div>
@@ -4730,11 +4756,12 @@ function HomeApp() {
       }
     };
     const scheduleReconnect = () => {
-      if (stopped) return;
+      if (stopped || document.visibilityState !== "visible") return;
       reconnectTimer = window.setTimeout(connect, reconnectDelay);
       reconnectDelay = Math.min(reconnectDelay * 2, 10000);
     };
     const connect = () => {
+      if (stopped || document.visibilityState !== "visible") return;
       let connection;
       try {
         connection = api.connectRoomUpdates(session.token, roomId);
@@ -4769,14 +4796,25 @@ function HomeApp() {
       });
       connection.addEventListener("error", () => connection.close());
     };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== "visible") return;
+      if (connected) {
+        void refresh();
+      } else {
+        window.clearTimeout(reconnectTimer);
+        connect();
+      }
+    };
     connect();
     const interval = window.setInterval(() => {
-      if (!connected) void refresh();
+      if (!connected && document.visibilityState === "visible") void refresh();
     }, 2000);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
       stopped = true;
       window.clearInterval(interval);
       window.clearTimeout(reconnectTimer);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       socket?.close();
     };
   }, [session, activeGame?.room_id]);
@@ -4811,13 +4849,14 @@ function HomeApp() {
     };
 
     const scheduleReconnect = (roomId) => {
-      if (stopped) return;
+      if (stopped || document.visibilityState !== "visible") return;
       const delay = reconnectDelays.get(roomId) || 500;
       reconnectTimers.set(roomId, window.setTimeout(() => connect(roomId), delay));
       reconnectDelays.set(roomId, Math.min(delay * 2, 10000));
     };
 
     const connect = (roomId) => {
+      if (stopped || document.visibilityState !== "visible") return;
       let connection;
       try {
         connection = api.connectRoomUpdates(session.token, roomId);
@@ -4850,15 +4889,35 @@ function HomeApp() {
       connection.addEventListener("error", () => connection.close());
     };
 
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== "visible") {
+        reconnectTimers.forEach((timer) => window.clearTimeout(timer));
+        reconnectTimers.clear();
+        return;
+      }
+      void refreshRoomsAndOpenStartedGame();
+      roomIds.forEach((roomId) => {
+        if (!connectedRooms.has(roomId)) {
+          window.clearTimeout(reconnectTimers.get(roomId));
+          connect(roomId);
+        }
+      });
+    };
+
     roomIds.forEach(connect);
     const interval = window.setInterval(() => {
-      if (connectedRooms.size < roomIds.length) {
+      if (
+        document.visibilityState === "visible"
+        && connectedRooms.size < roomIds.length
+      ) {
         void refreshRoomsAndOpenStartedGame();
       }
     }, 2000);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
       stopped = true;
       window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       reconnectTimers.forEach((timer) => window.clearTimeout(timer));
       sockets.forEach((socket) => socket.close());
     };
