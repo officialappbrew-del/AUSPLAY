@@ -274,6 +274,9 @@ textarea { width:100%; min-height:96px; resize:vertical; border-radius:8px; bord
 .game-section { border-top:1px solid var(--border); padding-top:72px; }
 .game-toolbar { display:flex; align-items:center; justify-content:space-between; margin-bottom:28px; }
 .game-toolbar h2 { margin:0; font-size:clamp(18px,2.4vw,28px); line-height:1.15; overflow-wrap:anywhere; }
+.solo-game-heading { display:flex; min-width:0; align-items:center; gap:14px; }
+.solo-difficulty-picker { display:flex; align-items:center; gap:6px; color:var(--muted); font-size:13px; font-weight:600; white-space:nowrap; }
+.solo-difficulty-picker select { width:104px; min-height:36px; border-radius:6px; padding:0 8px; font-size:14px; }
 .game-toolbar .room-actions { display:flex; justify-content:flex-end; align-items:center; gap:8px; margin-left:auto; }
 .game-connection { display:flex; align-items:center; gap:7px; margin:7px 0 0 !important; color:var(--muted); font-size:12px; }
 .game-connection > span { width:8px; height:8px; flex:0 0 8px; border-radius:50%; background:var(--warning); }
@@ -535,6 +538,8 @@ footer { border-top:1px solid var(--border); padding:32px 0 48px; color:var(--mu
   .room-actions .link { padding-left:0; }
   .game-toolbar { flex-wrap:wrap; gap:12px; }
   .game-toolbar > :first-child { flex:1 1 100%; }
+  .solo-game-heading { align-items:flex-start; flex-direction:column; gap:8px; width:100%; }
+  .solo-difficulty-picker select { min-height:34px; }
   .room-form { grid-template-columns:1fr; gap:14px; margin-bottom:20px; padding:18px; }
   .room-form h3 { grid-column:auto; }
   .room-filters { grid-template-columns:1fr 1fr; gap:10px; }

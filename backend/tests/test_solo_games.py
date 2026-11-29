@@ -33,11 +33,11 @@ class SoloGamesTests(unittest.TestCase):
     def _user(self, db, user_id=None):
         return db.get(models.User, user_id or self.user_id)
 
-    def _start(self, db, game_id, level=1, user_id=None):
+    def _start(self, db, game_id, level=1, difficulty="medium", user_id=None):
         user = self._user(db, user_id)
         return main.start_solo_game(
             game_id,
-            main.SoloGameStart(level=level),
+            main.SoloGameStart(level=level, difficulty=difficulty),
             user,
             db,
         )
@@ -58,6 +58,7 @@ class SoloGamesTests(unittest.TestCase):
                 result = self._start(db, game_id)
                 self.assertEqual(result["session"]["game_id"], game_id)
                 self.assertEqual(result["session"]["status"], "active")
+                self.assertEqual(result["session"]["difficulty"], "medium")
 
                 current = main.get_current_solo_game(
                     game_id,
@@ -68,6 +69,23 @@ class SoloGamesTests(unittest.TestCase):
                     current["session"]["solo_session_id"],
                     result["session"]["solo_session_id"],
                 )
+
+    def test_selected_difficulty_is_persisted_and_returned(self):
+        with self.session_factory() as db:
+            started = self._start(db, "chess", difficulty="hard")
+            current = main.get_current_solo_game(
+                "chess",
+                self._user(db),
+                db,
+            )
+            persisted = db.get(
+                models.SoloGameSession,
+                started["session"]["solo_session_id"],
+            )
+
+        self.assertEqual(started["session"]["difficulty"], "hard")
+        self.assertEqual(current["session"]["difficulty"], "hard")
+        self.assertEqual(persisted.difficulty, "hard")
 
     def test_chess_computer_replies_and_state_is_persisted(self):
         with self.session_factory() as db:
@@ -229,6 +247,70 @@ class SoloGamesTests(unittest.TestCase):
         self.assertGreater(low_golf, high_golf)
         self.assertLess(low_polo, high_polo)
         self.assertLess(low_snooker, high_snooker)
+
+    def test_difficulty_levels_change_computer_strength(self):
+        easy = solo_games._computer_level(1, "easy")
+        medium = solo_games._computer_level(1, "medium")
+        hard = solo_games._computer_level(1, "hard")
+
+        self.assertLess(easy, medium)
+        self.assertLess(medium, hard)
+        with patch("app.solo_games.randbelow", return_value=2):
+            golf_scores = [
+                solo_games._computer_golf_score(4, skill)
+                for skill in (easy, medium, hard)
+            ]
+            polo_scores = [
+                solo_games._computer_polo_goals(skill)
+                for skill in (easy, medium, hard)
+            ]
+        with patch("app.solo_games.randbelow", return_value=30):
+            snooker_scores = [
+                solo_games._computer_snooker_break(skill)
+                for skill in (easy, medium, hard)
+            ]
+
+        self.assertGreater(golf_scores[0], golf_scores[1])
+        self.assertGreater(golf_scores[1], golf_scores[2])
+        self.assertLess(polo_scores[0], polo_scores[1])
+        self.assertLess(polo_scores[1], polo_scores[2])
+        self.assertLess(snooker_scores[0], snooker_scores[1])
+        self.assertLess(snooker_scores[1], snooker_scores[2])
+
+    def test_hard_ludo_computer_prefers_the_highest_scoring_move(self):
+        moves = [
+            {"token_index": 0, "captures": [], "from_progress": 1, "to_progress": 0},
+            {"token_index": 1, "captures": [], "from_progress": 1, "to_progress": 100},
+        ]
+        with patch("app.solo_games.choice", side_effect=lambda options: options[0]):
+            easy_choice = solo_games._choose_ludo_token(
+                moves,
+                solo_games._computer_level(1, "easy"),
+            )
+            hard_choice = solo_games._choose_ludo_token(
+                moves,
+                solo_games._computer_level(1, "hard"),
+            )
+
+        self.assertEqual(easy_choice, 0)
+        self.assertEqual(hard_choice, 1)
+
+    def test_chess_search_depth_tracks_selected_difficulty(self):
+        state = solo_games.initial_state("chess", self.user_id)
+        state = main.chess_game.apply_move(state, self.user_id, "e2e4")
+        expected_depths = {"easy": 1, "medium": 1, "hard": 2}
+
+        for difficulty, expected_depth in expected_depths.items():
+            with patch("app.solo_games._chess_minimax", return_value=0) as search:
+                solo_games._choose_chess_move(
+                    state,
+                    solo_games._computer_level(1, difficulty),
+                    difficulty,
+                )
+            self.assertEqual(
+                {call.args[2] for call in search.call_args_list},
+                {expected_depth},
+            )
 
 
 if __name__ == "__main__":

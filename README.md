@@ -8,8 +8,11 @@ Polo, or Snooker. Each signed-in player can view a private profile with complete
 history, per-game results, win rate, and solo Draughts progress. Signed-in users can also
 play all seven games against the computer. Chess, Ludo, Whot, Golf, Polo, and Snooker each
 have independent 100-level progression saved to the account; wins unlock the next level.
+All seven solo games offer Easy, Medium, and Hard settings, separate from level progression;
+difficulty is retained when resuming a game.
 Computer opponents make server-side moves in the board and card games, while Golf, Polo,
-and Snooker generate level-based scorecards. Draughts retains its existing solo mode.
+and Snooker generate difficulty- and level-based scorecards. Draughts retains its existing
+solo mode.
 Chess supports standard legal moves, checkmate, castling, en passant, and promotion. Golf is
 played in 2-4 player, nine-hole scorecard matches; players enter their completed strokes in
 turn, and the lowest total wins. Polo is a two-player, four-chukka scorecard match; each

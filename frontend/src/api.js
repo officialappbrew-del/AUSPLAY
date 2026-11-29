@@ -192,10 +192,10 @@ export const getSoloGameProgress = (token, gameId) =>
   request(`/solo/${gameId}/progress`, {}, token);
 export const getCurrentSoloGame = (token, gameId) =>
   request(`/solo/${gameId}/current`, {}, token);
-export const startSoloGame = (token, gameId, level) =>
+export const startSoloGame = (token, gameId, level, difficulty) =>
   request(`/solo/${gameId}/sessions`, {
     method: "POST",
-    body: JSON.stringify({ level }),
+    body: JSON.stringify({ level, difficulty }),
   }, token);
 export const submitSoloGameAction = (token, gameId, sessionId, action) =>
   request(`/solo/${gameId}/sessions/${sessionId}/actions`, {

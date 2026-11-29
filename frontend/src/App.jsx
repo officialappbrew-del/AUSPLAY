@@ -41,6 +41,7 @@ const GAME_ARTWORK = {
 const RESUME_CONTEXT_PREFIX = "ausplay.resume.";
 const GAME_STATE_CACHE_PREFIX = "ausplay.game-state.";
 const SOLO_DRAUGHTS_STATE_PREFIX = "ausplay.solo-draughts.";
+const COMPUTER_DIFFICULTIES = ["easy", "medium", "hard"];
 const RESUMABLE_SOLO_GAME_IDS = new Set([
   "chess",
   "draughts",
@@ -162,7 +163,11 @@ function readSoloDraughtsState(username) {
       window.sessionStorage.removeItem(key);
       return null;
     }
-    return saved;
+    if (saved.difficulty && !COMPUTER_DIFFICULTIES.includes(saved.difficulty)) {
+      window.sessionStorage.removeItem(key);
+      return null;
+    }
+    return { ...saved, difficulty: saved.difficulty || "medium" };
   } catch {
     window.sessionStorage.removeItem(key);
     return null;
@@ -3316,6 +3321,7 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
   const [thinking, setThinking] = useState(false);
   const [level, setLevel] = useState(() => savedSoloState?.level || savedSoloState?.gameLevel || 1);
   const [gameLevel, setGameLevel] = useState(() => savedSoloState?.gameLevel || 1);
+  const [difficulty, setDifficulty] = useState(() => savedSoloState?.difficulty || "medium");
   const [highestLevel, setHighestLevel] = useState(1);
   const [progressLoaded, setProgressLoaded] = useState(false);
   const [progressLoading, setProgressLoading] = useState(true);
@@ -3326,6 +3332,7 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
   const [showCongratulations, setShowCongratulations] = useState(false);
   const [confirmation, setConfirmation] = useState(null);
   const [pendingLevel, setPendingLevel] = useState(null);
+  const [pendingDifficulty, setPendingDifficulty] = useState(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [saveAttempt, setSaveAttempt] = useState(0);
   const [round, setRound] = useState(0);
@@ -3350,8 +3357,9 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
       boardRotated,
       level,
       gameLevel,
+      difficulty,
     }));
-  }, [game, turnStartedAt, selectedSquare, boardRotated, level, gameLevel, username]);
+  }, [game, turnStartedAt, selectedSquare, boardRotated, level, gameLevel, difficulty, username]);
 
   useEffect(() => {
     if (lastTurn.current.round !== round || lastTurn.current.turn !== game.turn) {
@@ -3400,13 +3408,13 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
     setThinking(true);
     const timer = window.setTimeout(() => {
       setGame((current) => {
-        const move = chooseComputerMove(current, gameLevel);
+        const move = chooseComputerMove(current, gameLevel, difficulty);
         return move ? applySoloDraughtsMove(current, "system", move) : current;
       });
       setThinking(false);
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [game, gameLevel, progressLoaded]);
+  }, [game, gameLevel, difficulty, progressLoaded]);
 
   useEffect(() => {
     if (
@@ -3487,6 +3495,18 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
     setRound((current) => current + 1);
   }
 
+  function applyDifficultyChoice(selectedDifficulty) {
+    setDifficulty(selectedDifficulty);
+    setShowCongratulations(false);
+    setGame(createSoloDraughtsGame());
+    setGameLevel(level);
+    setSelectedSquare(null);
+    setThinking(false);
+    setProgressMessage("");
+    setSaveError("");
+    setRound((current) => current + 1);
+  }
+
   function applyLevelChoice(selectedLevel) {
     setShowCongratulations(false);
     setLevel(selectedLevel);
@@ -3509,6 +3529,17 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
     applyLevelChoice(selectedLevel);
   }
 
+  function chooseDifficulty(event) {
+    const selectedDifficulty = event.target.value;
+    if (selectedDifficulty === difficulty) return;
+    if (game.status === "active") {
+      setPendingDifficulty(selectedDifficulty);
+      setConfirmation("change-difficulty");
+      return;
+    }
+    setDifficulty(selectedDifficulty);
+  }
+
   const statusMessage = game.status === "finished"
     ? game.winner === "player" ? `You beat level ${gameLevel}!` : `The system wins. Try level ${gameLevel} again.`
     : progressLoading ? "Loading your saved level progress..."
@@ -3526,8 +3557,23 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
       aria-label="Solo Draughts"
     >
       <div className="game-toolbar">
-        <div>
+        <div className="solo-game-heading">
           <h2>{username} vs Computer</h2>
+          <label className="solo-difficulty-picker">
+            <span>Difficulty</span>
+            <select
+              aria-label="Computer difficulty"
+              value={difficulty}
+              onChange={chooseDifficulty}
+              disabled={!progressLoaded || progressSaving}
+            >
+              {COMPUTER_DIFFICULTIES.map((option) => (
+                <option key={option} value={option}>
+                  {option[0].toUpperCase() + option.slice(1)}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
         <div className="room-actions">
           <ActionButton
@@ -3700,20 +3746,27 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
             ? "Quit this game?"
             : confirmation === "change-level"
               ? "Change level?"
+              : confirmation === "change-difficulty"
+                ? "Change difficulty?"
               : "Start a new game?"}
           message={confirmation === "quit"
             ? "Your current solo round will end; only your unlocked level progress is saved."
             : confirmation === "change-level"
               ? "Changing level will end this round and start a fresh board at the selected level. Your unlocked progress will remain saved."
+              : confirmation === "change-difficulty"
+                ? "Changing difficulty will end this round and start a fresh board at the current level."
               : "This will end the current round and deal a fresh board at the selected level. Your unlocked progress will remain saved."}
           confirmLabel={confirmation === "quit"
             ? "Quit game"
             : confirmation === "change-level"
               ? "Change level"
+              : confirmation === "change-difficulty"
+                ? "Change difficulty"
               : "Start new game"}
           onCancel={() => {
             setConfirmation(null);
             setPendingLevel(null);
+            setPendingDifficulty(null);
           }}
           onConfirm={() => {
             const action = confirmation;
@@ -3723,6 +3776,9 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
             } else if (action === "change-level" && pendingLevel != null) {
               applyLevelChoice(pendingLevel);
               setPendingLevel(null);
+            } else if (action === "change-difficulty" && pendingDifficulty != null) {
+              applyDifficultyChoice(pendingDifficulty);
+              setPendingDifficulty(null);
             } else {
               startNewGame();
             }
@@ -3736,6 +3792,7 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
 function SoloGame({ token, gameId, username, rulebook, onClose }) {
   const [initialGame] = useState(() => readCachedSoloGame(username, gameId));
   const [game, setGame] = useState(initialGame);
+  const [difficulty, setDifficulty] = useState(initialGame?.difficulty || "medium");
   const [level, setLevel] = useState(1);
   const [highestLevel, setHighestLevel] = useState(1);
   const [loading, setLoading] = useState(!initialGame);
@@ -3762,6 +3819,7 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
         if (stopped) return;
         setHighestLevel(progress.highest_level);
         setLevel(current?.status === "active" ? current.level : progress.highest_level);
+        setDifficulty(current?.difficulty || "medium");
         setGame(current);
         if (!current) {
           window.sessionStorage.removeItem(soloGameCacheKey(username, gameId));
@@ -3785,13 +3843,19 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
     saveCachedSoloGame(username, gameId, game);
   }, [game, gameId, username]);
 
-  async function startGame(selectedLevel = level) {
+  async function startGame(selectedLevel = level, selectedDifficulty = difficulty) {
     setPending(true);
     setError("");
     try {
-      const result = await api.startSoloGame(token, gameId, selectedLevel);
+      const result = await api.startSoloGame(
+        token,
+        gameId,
+        selectedLevel,
+        selectedDifficulty,
+      );
       setHighestLevel(result.progress.highest_level);
       setLevel(selectedLevel);
+      setDifficulty(selectedDifficulty);
       setGame(result.session);
       setSelectedSquare(null);
       setShowCongratulations(false);
@@ -3804,10 +3868,20 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
 
   function requestNewGame() {
     if (game?.status === "active") {
-      setConfirmation({ type: "new-game", level });
+      setConfirmation({ type: "new-game", level, difficulty });
     } else {
       void startGame(level);
     }
+  }
+
+  function chooseDifficulty(event) {
+    const selectedDifficulty = event.target.value;
+    if (selectedDifficulty === difficulty) return;
+    if (game?.status === "active") {
+      setConfirmation({ type: "change-difficulty", level, difficulty: selectedDifficulty });
+      return;
+    }
+    setDifficulty(selectedDifficulty);
   }
 
   async function submitAction(action) {
@@ -3881,8 +3955,23 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
       aria-label={`Solo ${gameName}`}
     >
       <div className="game-toolbar">
-        <div>
+        <div className="solo-game-heading">
           <h2>{username} vs Computer</h2>
+          <label className="solo-difficulty-picker">
+            <span>Difficulty</span>
+            <select
+              aria-label="Computer difficulty"
+              value={difficulty}
+              onChange={chooseDifficulty}
+              disabled={loading || pending}
+            >
+              {COMPUTER_DIFFICULTIES.map((option) => (
+                <option key={option} value={option}>
+                  {option[0].toUpperCase() + option.slice(1)}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
         <div className="room-actions">
           <ActionButton
@@ -4013,19 +4102,31 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
       )}
       {confirmation && (
         <ConfirmDialog
-          title={confirmation.type === "quit" ? "Leave this solo game?" : "Start a new game?"}
+          title={confirmation.type === "quit"
+            ? "Leave this solo game?"
+            : confirmation.type === "change-difficulty"
+              ? "Change difficulty?"
+              : "Start a new game?"}
           message={confirmation.type === "quit"
             ? "Your current solo game will stay saved, and you can return to it later."
-            : "Starting a new game will abandon the current solo game and replace it. Your unlocked level progress will remain saved."}
-          confirmLabel={confirmation.type === "quit" ? "Leave game" : "Start new game"}
+            : confirmation.type === "change-difficulty"
+              ? "Changing difficulty will abandon the current game and start a fresh one. Your unlocked level progress will remain saved."
+              : "Starting a new game will abandon the current solo game and replace it. Your unlocked level progress will remain saved."}
+          confirmLabel={confirmation.type === "quit"
+            ? "Leave game"
+            : confirmation.type === "change-difficulty"
+              ? "Change difficulty"
+              : "Start new game"}
           onCancel={() => setConfirmation(null)}
           onConfirm={() => {
             const action = confirmation;
             setConfirmation(null);
             if (action.type === "quit") {
               onClose();
+            } else if (action.type === "change-difficulty") {
+              void startGame(action.level, action.difficulty);
             } else {
-              void startGame(action.level);
+              void startGame(action.level, action.difficulty || difficulty);
             }
           }}
         />

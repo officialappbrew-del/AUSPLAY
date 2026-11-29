@@ -1,5 +1,10 @@
 const SIZE = 8;
 const EMPTY = ".";
+const COMPUTER_LEVEL_RANGES = {
+  easy: [15, 35],
+  medium: [55, 75],
+  hard: [90, 100],
+};
 
 export function createSoloDraughtsGame() {
   const board = Array.from({ length: SIZE }, () => Array(SIZE).fill(EMPTY));
@@ -79,13 +84,20 @@ export function applySoloDraughtsMove(game, side, move) {
   return result;
 }
 
-export function chooseComputerMove(game, requestedLevel) {
+export function computerLevelForDifficulty(requestedLevel, difficulty = "medium") {
+  const range = COMPUTER_LEVEL_RANGES[difficulty];
+  if (!range) throw new Error("Choose Easy, Medium, or Hard difficulty");
+  const level = Math.max(1, Math.min(100, Math.trunc(requestedLevel)));
+  const progress = (level - 1) / 99;
+  return Math.round(range[0] + progress * (range[1] - range[0]));
+}
+
+export function chooseComputerMove(game, requestedLevel, difficulty = "medium") {
   const moves = legalSoloDraughtsMoves(game, "system");
   if (!moves.length) return null;
-  const level = Math.max(1, Math.min(100, Math.trunc(requestedLevel)));
-  if (level === 1) return moves[Math.floor(Math.random() * moves.length)];
+  const level = computerLevelForDifficulty(requestedLevel, difficulty);
 
-  const depth = Math.ceil(level / 20);
+  const depth = { easy: 1, medium: 2, hard: 3 }[difficulty];
   const scoredMoves = moves.map((move) => {
     const next = applySoloDraughtsMove(game, "system", move);
     const remainingDepth = depth - (next.turn === game.turn ? 0 : 1);

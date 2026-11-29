@@ -295,7 +295,8 @@ environment settings and never commit them.
    two frame wins finishes the match.
 5. Sign in and start solo Chess, Ludo, Whot, Golf, Polo, and Snooker. Confirm each computer
    takes its turn or submits a scorecard, that a win unlocks the next level for that game
-   only, and that the current solo game survives a page refresh.
+   only, and that the current solo game survives a page refresh. Try each difficulty and
+   confirm changing it during a game starts a fresh game at that difficulty.
 6. Confirm Render's service URL is HTTPS and that live room updates connect over WSS.
 7. Review Render logs for database connection or startup errors. Never share logs that
    contain secrets.

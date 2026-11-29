@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createSoloDraughtsGame, legalSoloDraughtsMoves } from "./soloDraughts.js";
+import {
+  computerLevelForDifficulty,
+  createSoloDraughtsGame,
+  legalSoloDraughtsMoves,
+} from "./soloDraughts.js";
 
 function gameWithPieces(pieces) {
   const game = createSoloDraughtsGame();
@@ -9,6 +13,16 @@ function gameWithPieces(pieces) {
   for (const [x, y, piece] of pieces) game.board[y][x] = piece;
   return game;
 }
+
+test("computer difficulty keeps the AI strength tiers distinct as levels advance", () => {
+  const easy = computerLevelForDifficulty(1, "easy");
+  const medium = computerLevelForDifficulty(1, "medium");
+  const hard = computerLevelForDifficulty(1, "hard");
+
+  assert.ok(easy < medium && medium < hard);
+  assert.ok(computerLevelForDifficulty(100, "easy") < medium);
+  assert.ok(computerLevelForDifficulty(100, "medium") < hard);
+});
 
 test("men may capture backwards", () => {
   const game = gameWithPieces([

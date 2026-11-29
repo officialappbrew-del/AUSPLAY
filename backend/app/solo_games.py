@@ -16,6 +16,11 @@ GAME_NAMES = {
 }
 MAX_LEVEL = 100
 COMPUTER_TURN_LIMIT = 128
+DIFFICULTY_LEVEL_RANGES = {
+    "easy": (15, 35),
+    "medium": (55, 75),
+    "hard": (90, 100),
+}
 PIECE_VALUES = {
     chess.PAWN: 100,
     chess.KNIGHT: 320,
@@ -49,9 +54,11 @@ def apply_player_action(
     user_id: int,
     level: int,
     action: dict[str, Any],
+    difficulty: str = "medium",
 ) -> dict[str, Any]:
     if state["status"] != "active":
         raise ValueError("This solo game has finished")
+    computer_level = _computer_level(level, difficulty)
     computer_id = -user_id
     action_type = action.get("action")
 
@@ -63,7 +70,7 @@ def apply_player_action(
             result = chess_game.apply_move(
                 result,
                 computer_id,
-                _choose_chess_move(result, level),
+                _choose_chess_move(result, computer_level, difficulty),
             )
         return result
 
@@ -74,7 +81,7 @@ def apply_player_action(
             result = ludo.move_token(state, user_id, action["token_index"])
         else:
             raise ValueError("Roll the die or choose a legal token")
-        return _play_ludo_computer_turns(result, computer_id, level)
+        return _play_ludo_computer_turns(result, computer_id, computer_level)
 
     if game_id == "whot":
         if action_type == "play_card":
@@ -91,7 +98,7 @@ def apply_player_action(
             result = whot.draw_card(state, user_id)
         else:
             raise ValueError("Play a legal card or draw")
-        return _play_whot_computer_turns(result, computer_id, level)
+        return _play_whot_computer_turns(result, computer_id, computer_level)
 
     value = action.get("value")
     if action_type != "score" or type(value) is not int:
@@ -103,7 +110,7 @@ def apply_player_action(
             result = golf.submit_score(
                 result,
                 computer_id,
-                _computer_golf_score(par, level),
+                _computer_golf_score(par, computer_level),
             )
         return result
     if game_id == "polo":
@@ -112,7 +119,7 @@ def apply_player_action(
             result = polo.submit_goals(
                 result,
                 computer_id,
-                _computer_polo_goals(level),
+                _computer_polo_goals(computer_level),
             )
         return result
     if game_id == "snooker":
@@ -121,10 +128,20 @@ def apply_player_action(
             result = snooker.submit_frame_score(
                 result,
                 computer_id,
-                _computer_snooker_break(level),
+                _computer_snooker_break(computer_level),
             )
         return result
     raise ValueError("Solo play is not available for this game")
+
+
+def _computer_level(level: int, difficulty: str) -> int:
+    level_range = DIFFICULTY_LEVEL_RANGES.get(difficulty)
+    if level_range is None:
+        raise ValueError("Choose Easy, Medium, or Hard difficulty")
+    bounded_level = min(MAX_LEVEL, max(1, level))
+    minimum, maximum = level_range
+    progress = (bounded_level - 1) / (MAX_LEVEL - 1)
+    return round(minimum + progress * (maximum - minimum))
 
 
 def player_won(state: dict[str, Any], user_id: int) -> bool:
@@ -235,13 +252,13 @@ def _computer_snooker_break(level: int) -> int:
     return min(155, max(0, expected_break + randbelow(61) - 30))
 
 
-def _choose_chess_move(state: dict[str, Any], level: int) -> str:
+def _choose_chess_move(state: dict[str, Any], level: int, difficulty: str) -> str:
     board = chess.Board(state["initial_fen"])
     for played in state["moves"]:
         board.push_uci(played["uci"])
 
     computer_color = chess.BLACK
-    search_depth = 1 if level < 60 else 2
+    search_depth = {"easy": 1, "medium": 1, "hard": 2}[difficulty]
     scored_moves = []
     alpha = float("-inf")
     beta = float("inf")

@@ -274,6 +274,7 @@ class SnookerFrameScoreSubmission(BaseModel):
 
 class SoloGameStart(BaseModel):
     level: int = Field(ge=1, le=solo_games.MAX_LEVEL)
+    difficulty: Literal["easy", "medium", "hard"] = "medium"
 
 
 class SoloGameAction(BaseModel):
@@ -1625,7 +1626,9 @@ def _solo_game_response(
 ) -> dict:
     state = solo_session.state
     computer_id = -user.id
-    computer_name = f"Computer · Level {solo_session.level}"
+    computer_name = (
+        f"Computer · {solo_session.difficulty.title()} · Level {solo_session.level}"
+    )
     players = {
         str(user.id): user.username,
         str(computer_id): computer_name,
@@ -1635,6 +1638,7 @@ def _solo_game_response(
         "solo_session_id": solo_session.id,
         "solo": True,
         "level": solo_session.level,
+        "difficulty": solo_session.difficulty,
         "game_id": solo_session.game_id,
         "status": solo_session.status,
         "turn_started_at": state.get("turn_started_at") or solo_session.updated_at,
@@ -1774,6 +1778,7 @@ def start_solo_game(
         user_id=user.id,
         game_id=game_id,
         level=body.level,
+        difficulty=body.difficulty,
         state=solo_games.initial_state(game_id, user.id),
         status="active",
     )
@@ -1817,6 +1822,7 @@ def play_solo_game_action(
             user.id,
             solo_session.level,
             body.model_dump(exclude_none=True),
+            solo_session.difficulty,
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc

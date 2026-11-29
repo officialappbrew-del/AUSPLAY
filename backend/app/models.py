@@ -254,6 +254,9 @@ class SoloGameSession(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     game_id: Mapped[str] = mapped_column(String(24), index=True)
     level: Mapped[int] = mapped_column(Integer)
+    difficulty: Mapped[str] = mapped_column(
+        String(16), default="medium", server_default="medium"
+    )
     state: Mapped[dict[str, Any]] = mapped_column(JSON)
     status: Mapped[str] = mapped_column(String(16), default="active")
     version: Mapped[int] = mapped_column(Integer, default=0)
