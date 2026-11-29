@@ -3384,6 +3384,21 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
           <h2>{username} vs Computer</h2>
         </div>
         <div className="room-actions">
+          {progressLoaded && (
+            <label className="solo-level-picker solo-draughts-level">
+              <span>Level</span>
+              <select
+                aria-label="Select Draughts level"
+                value={level}
+                onChange={chooseLevel}
+                disabled={progressSaving}
+              >
+                {Array.from({ length: highestLevel }, (_, index) => index + 1).map((unlocked) => (
+                  <option key={unlocked} value={unlocked}>{unlocked}</option>
+                ))}
+              </select>
+            </label>
+          )}
           <ActionButton
             className="game-icon-button"
             aria-label="Start a new game"
@@ -3407,21 +3422,6 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
       <div className="solo-draughts-layout">
         <div className="board-with-players">
           <div className="board-tools">
-            {progressLoaded && (
-              <label className="solo-level-picker solo-draughts-level">
-                <span>Level</span>
-                <select
-                  aria-label="Select Draughts level"
-                  value={level}
-                  onChange={chooseLevel}
-                  disabled={progressSaving}
-                >
-                  {Array.from({ length: highestLevel }, (_, index) => index + 1).map((unlocked) => (
-                    <option key={unlocked} value={unlocked}>{unlocked}</option>
-                  ))}
-                </select>
-              </label>
-            )}
             <RotateBoardButton
               rotated={boardRotated}
               onClick={() => setBoardRotated((rotated) => !rotated)}
@@ -3728,6 +3728,21 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
           <h2>{username} vs Computer</h2>
         </div>
         <div className="room-actions">
+          {!loading && (
+            <label className="solo-level-picker solo-draughts-level">
+              <span>Level</span>
+              <select
+                aria-label={`Select ${gameName} level`}
+                value={level}
+                onChange={(event) => setLevel(Number(event.target.value))}
+                disabled={pending}
+              >
+                {Array.from({ length: highestLevel }, (_, index) => index + 1).map((unlocked) => (
+                  <option key={unlocked} value={unlocked}>{unlocked}</option>
+                ))}
+              </select>
+            </label>
+          )}
           <ActionButton
             className="game-icon-button"
             aria-label="Start a new game"
@@ -3753,19 +3768,6 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
         <p className="login-prompt">Loading your saved solo game...</p>
       ) : !game || game.status !== "active" ? (
         <div className="solo-level-controls">
-          <label className="solo-level-picker solo-draughts-level">
-            <span>Level</span>
-            <select
-              aria-label={`Select ${gameName} level`}
-              value={level}
-              onChange={(event) => setLevel(Number(event.target.value))}
-              disabled={pending}
-            >
-              {Array.from({ length: highestLevel }, (_, index) => index + 1).map((unlocked) => (
-                <option key={unlocked} value={unlocked}>{unlocked}</option>
-              ))}
-            </select>
-          </label>
           <ActionButton
             className="game-icon-button"
             aria-label={`Start level ${level}`}
@@ -3778,21 +3780,6 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
         </div>
       ) : (
         <>
-          <div className="solo-level-controls">
-            <label className="solo-level-picker solo-draughts-level">
-              <span>Level</span>
-              <select
-                aria-label={`Select ${gameName} level`}
-                value={level}
-                onChange={(event) => setLevel(Number(event.target.value))}
-                disabled={pending}
-              >
-                {Array.from({ length: highestLevel }, (_, index) => index + 1).map((unlocked) => (
-                  <option key={unlocked} value={unlocked}>{unlocked}</option>
-                ))}
-              </select>
-            </label>
-          </div>
           {gameId === "chess" ? (
             <ChessBoard
               game={game}
