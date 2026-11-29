@@ -1746,8 +1746,8 @@ function GameActionIcon({ action }) {
         </>
       ) : action === "quit" ? (
         <>
-          <path d="M10 17l5-5-5-5M15 12H3" />
-          <path d="M13 4h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5" />
+          <path d="M12 3v9" />
+          <path d="M6.34 6.34a8 8 0 1 0 11.32 0" />
         </>
       ) : (
         <>
@@ -3146,79 +3146,143 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
   const { state, legal_moves: legalMoves, viewer, players, can_draw: canDraw } = game;
   const [chosenSuit, setChosenSuit] = useState("circle");
   const [handPage, setHandPage] = useState(0);
-  const viewerHand = state.players.find((player) => player.user_id === viewer.user_id)?.hand || [];
+  const viewerPlayer = state.players.find((player) => player.user_id === viewer.user_id);
+  const viewerHand = viewerPlayer?.hand || [];
   const handPageCount = Math.ceil(viewerHand.length / WHOT_HAND_PAGE_SIZE);
   const visibleHandPage = Math.min(handPage, Math.max(0, handPageCount - 1));
   useEffect(() => {
     setHandPage((page) => Math.min(page, Math.max(0, handPageCount - 1)));
   }, [handPageCount]);
-  const hasPlayableWhot = state.players
-    .find((player) => player.user_id === viewer.user_id)
-    ?.hand.some((card) => card.number === 20 && legalMoves.includes(card.id));
+  const hasPlayableWhot = viewerHand.some(
+    (card) => card.number === 20 && legalMoves.includes(card.id),
+  );
   const activePlayerName = players[state.turn_user_id];
   const resultMessage = state.last_result === "general_market"
-    ? "Everyone else drew one card."
+    ? "Everyone drew."
     : state.last_result === "held"
-      ? "The next player was held."
+      ? "Next player held."
       : state.last_result === "suspended"
-        ? "The next player was skipped."
+        ? "Next player skipped."
         : state.last_result?.startsWith("drew_")
-          ? `The next player drew ${state.last_result.match(/drew_(\d+)/)?.[1] || ""} and was skipped.`
+          ? `Next player drew ${state.last_result.match(/drew_(\d+)/)?.[1] || ""}.`
           : state.last_result === "drew_card"
-            ? "You drew one card. Your turn passed."
+            ? "Card drawn."
             : "";
 
   return (
     <div className="whot-layout">
-      <div className="whot-table card">
-        <div className="whot-status" aria-live="polite">
-          <strong>
-            {state.status === "finished"
-              ? `${players[state.winner_user_id]} won!`
-              : viewer.is_turn
-                ? "Your turn"
-                : `Waiting for ${activePlayerName}`}
-          </strong>
-          <span>Current suit: {WHOT_SUIT_NAMES[state.current_suit]}</span>
-          <span>Cards to draw: {state.draw_pile_count}</span>
+      <div className="whot-main">
+        <div className="whot-table card">
+          <div className="whot-table-header">
+            <div className="whot-status" aria-live="polite">
+              <strong>
+                {state.status === "finished"
+                  ? `${players[state.winner_user_id]} won`
+                  : viewer.is_turn
+                    ? "Your turn"
+                    : `Waiting: ${activePlayerName}`}
+              </strong>
+              <span>{WHOT_SUIT_NAMES[state.current_suit]} · Deck {state.draw_pile_count}</span>
+            </div>
+            <div className="whot-discard">
+              <span
+                className={`whot-card ${state.discard_top.suit || "whot-wild"}`}
+                role="img"
+                aria-label={`Top card: ${state.discard_top.suit
+                  ? WHOT_SUIT_NAMES[state.discard_top.suit]
+                  : "Whot"} ${state.discard_top.number}`}
+              >
+                <WhotCardFace number={state.discard_top.number} suit={state.discard_top.suit} />
+              </span>
+            </div>
+          </div>
+          <div className="whot-table-controls">
+            {resultMessage && <p className="whot-result" role="status">{resultMessage}</p>}
+            {hasPlayableWhot && (
+              <label className="whot-suit-picker">
+                Next suit
+                <select value={chosenSuit} onChange={(event) => setChosenSuit(event.target.value)}>
+                  {["circle", "triangle", "cross", "square", "star"].map((suit) => (
+                    <option key={suit} value={suit}>{WHOT_SUIT_NAMES[suit]}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {canDraw && (
+              <ActionButton
+                className="btn whot-draw-button"
+                aria-label="Draw a card"
+                onClick={onDraw}
+                disabled={actionPending}
+              >
+                {actionPending ? "Drawing..." : "Draw card"}
+              </ActionButton>
+            )}
+          </div>
         </div>
-        <div className="whot-discard">
-          <span
-            className={`whot-card ${state.discard_top.suit || "whot-wild"}`}
-            role="img"
-            aria-label={`Top card: ${state.discard_top.suit
-              ? WHOT_SUIT_NAMES[state.discard_top.suit]
-              : "Whot"} ${state.discard_top.number}`}
-          >
-            <WhotCardFace number={state.discard_top.number} suit={state.discard_top.suit} />
-          </span>
-          <span>Top card</span>
-        </div>
-        {resultMessage && <p className="whot-result">{resultMessage}</p>}
-        {state.status === "finished" && (
-          <p className="whot-result">
-            {state.winner_user_id === viewer.user_id ? "You won the game!" : "Game over."}
-          </p>
-        )}
-        {hasPlayableWhot && (
-          <label className="whot-suit-picker">
-            Choose the next suit
-            <select value={chosenSuit} onChange={(event) => setChosenSuit(event.target.value)}>
-              {["circle", "triangle", "cross", "square", "star"].map((suit) => (
-                <option key={suit} value={suit}>{WHOT_SUIT_NAMES[suit]}</option>
-              ))}
-            </select>
-          </label>
-        )}
-        {canDraw && (
-          <ActionButton className="btn" onClick={onDraw} disabled={actionPending}>
-            {actionPending ? "Drawing..." : "Draw card and pass turn"}
-          </ActionButton>
+        {viewerPlayer && (
+          <div className="card whot-player whot-own-player">
+            <strong>
+              <TurnIndicator
+                playerName={players[viewerPlayer.user_id]}
+                isTurn={viewerPlayer.user_id === state.turn_user_id}
+                gameActive={state.status === "active"}
+                turnStartedAt={game.turn_started_at}
+              />
+              Your cards
+            </strong>
+            <div className="whot-hand-controls">
+              {handPageCount > 1 && (
+                <ActionButton
+                  className="link whot-page-arrow"
+                  onClick={() => setHandPage(Math.max(0, visibleHandPage - 1))}
+                  disabled={visibleHandPage === 0}
+                  aria-label="Show previous six cards"
+                  title="Previous six cards"
+                >
+                  ←
+                </ActionButton>
+              )}
+              <span>{viewerPlayer.card_count} cards</span>
+              {handPageCount > 1 && (
+                <ActionButton
+                  className="link whot-page-arrow"
+                  onClick={() => setHandPage(Math.min(handPageCount - 1, visibleHandPage + 1))}
+                  disabled={visibleHandPage >= handPageCount - 1}
+                  aria-label="Show next six cards"
+                  title="Next six cards"
+                >
+                  →
+                </ActionButton>
+              )}
+            </div>
+            <div className="whot-hand" aria-label="Your hand">
+              {viewerHand
+                .slice(
+                  visibleHandPage * WHOT_HAND_PAGE_SIZE,
+                  (visibleHandPage + 1) * WHOT_HAND_PAGE_SIZE,
+                )
+                .map((card) => {
+                  const playable = viewer.is_turn && legalMoves.includes(card.id);
+                  return (
+                    <ActionButton
+                      className={`whot-card ${card.suit || "whot-wild"}${playable ? " playable" : ""}`}
+                      key={card.id}
+                      disabled={!playable || actionPending}
+                      onClick={() => onPlay(card.id, card.number === 20 ? chosenSuit : undefined)}
+                      aria-label={`${card.suit ? WHOT_SUIT_NAMES[card.suit] : "Whot"} ${card.number}${WHOT_ACTION_LABELS[card.number] ? `, ${WHOT_ACTION_LABELS[card.number]}` : ""}`}
+                    >
+                      <WhotCardFace number={card.number} suit={card.suit} />
+                    </ActionButton>
+                  );
+                })}
+            </div>
+          </div>
         )}
       </div>
-      <div className="whot-players">
-        {state.players.map((player) => (
-          <div className="card whot-player" key={player.user_id}>
+      <div className="whot-players" aria-label="Other players">
+        {state.players.filter((player) => player.user_id !== viewer.user_id).map((player) => (
+          <div className="card whot-player whot-opponent" key={player.user_id}>
             <strong>
               <TurnIndicator
                 playerName={players[player.user_id]}
@@ -3227,58 +3291,8 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
                 turnStartedAt={game.turn_started_at}
               />
               <PlayerProfileLink username={players[player.user_id]} />
-              {player.user_id === viewer.user_id ? " (you)" : ""}
             </strong>
-            {player.user_id === viewer.user_id ? (
-              <>
-                <div className="whot-hand-controls">
-                  {handPageCount > 1 && (
-                    <ActionButton
-                      className="link whot-page-arrow"
-                      onClick={() => setHandPage(Math.max(0, visibleHandPage - 1))}
-                      disabled={visibleHandPage === 0}
-                      aria-label="Show previous six cards"
-                      title="Previous six cards"
-                    >
-                      ←
-                    </ActionButton>
-                  )}
-                  <span>{player.card_count} cards</span>
-                  {handPageCount > 1 && (
-                    <ActionButton
-                      className="link whot-page-arrow"
-                      onClick={() => setHandPage(Math.min(handPageCount - 1, visibleHandPage + 1))}
-                      disabled={visibleHandPage >= handPageCount - 1}
-                      aria-label="Show next six cards"
-                      title="Next six cards"
-                    >
-                      →
-                    </ActionButton>
-                  )}
-                </div>
-                <div className="whot-hand" aria-label="Your hand">
-                  {player.hand
-                    .slice(
-                      visibleHandPage * WHOT_HAND_PAGE_SIZE,
-                      (visibleHandPage + 1) * WHOT_HAND_PAGE_SIZE,
-                    )
-                    .map((card) => {
-                      const playable = viewer.is_turn && legalMoves.includes(card.id);
-                      return (
-                        <ActionButton
-                          className={`whot-card ${card.suit || "whot-wild"}${playable ? " playable" : ""}`}
-                          key={card.id}
-                          disabled={!playable || actionPending}
-                          onClick={() => onPlay(card.id, card.number === 20 ? chosenSuit : undefined)}
-                          aria-label={`${card.suit ? WHOT_SUIT_NAMES[card.suit] : "Whot"} ${card.number}${WHOT_ACTION_LABELS[card.number] ? `, ${WHOT_ACTION_LABELS[card.number]}` : ""}`}
-                        >
-                          <WhotCardFace number={card.number} suit={card.suit} />
-                        </ActionButton>
-                      );
-                    })}
-                </div>
-              </>
-            ) : <span>{player.card_count} cards</span>}
+            <span>{player.card_count} cards</span>
           </div>
         ))}
       </div>
@@ -3516,6 +3530,23 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
           <h2>{username} vs Computer</h2>
         </div>
         <div className="room-actions">
+          <ActionButton
+            className="game-icon-button"
+            aria-label="Start a new game"
+            title="New game"
+            onClick={() => setConfirmation("new-game")}
+            disabled={progressSaving}
+          >
+            <GameActionIcon action="new-game" />
+          </ActionButton>
+          <ActionButton
+            className="game-icon-button quit-game-button"
+            aria-label="Quit game"
+            title="Quit game"
+            onClick={() => setConfirmation("quit")}
+          >
+            <GameActionIcon action="quit" />
+          </ActionButton>
           {progressLoaded && (
             <label className="solo-level-picker solo-draughts-level">
               <span>Level</span>
@@ -3531,23 +3562,6 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
               </select>
             </label>
           )}
-          <ActionButton
-            className="game-icon-button"
-            aria-label="Start a new game"
-            title="New game"
-            onClick={() => setConfirmation("new-game")}
-            disabled={progressSaving}
-          >
-            <GameActionIcon action="new-game" />
-          </ActionButton>
-          <ActionButton
-            className="game-icon-button"
-            aria-label="Quit game"
-            title="Quit game"
-            onClick={() => setConfirmation("quit")}
-          >
-            <GameActionIcon action="quit" />
-          </ActionButton>
           <RotateBoardButton
             rotated={boardRotated}
             onClick={() => setBoardRotated((rotated) => !rotated)}
@@ -3871,6 +3885,23 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
           <h2>{username} vs Computer</h2>
         </div>
         <div className="room-actions">
+          <ActionButton
+            className="game-icon-button"
+            aria-label="Start a new game"
+            title="New game"
+            onClick={requestNewGame}
+            disabled={pending}
+          >
+            <GameActionIcon action="new-game" />
+          </ActionButton>
+          <ActionButton
+            className="game-icon-button quit-game-button"
+            aria-label="Quit game"
+            title="Quit game"
+            onClick={() => setConfirmation({ type: "quit" })}
+          >
+            <GameActionIcon action="quit" />
+          </ActionButton>
           {!loading && (
             <label className="solo-level-picker solo-draughts-level">
               <span>Level</span>
@@ -3886,23 +3917,6 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
               </select>
             </label>
           )}
-          <ActionButton
-            className="game-icon-button"
-            aria-label="Start a new game"
-            title="New game"
-            onClick={requestNewGame}
-            disabled={pending}
-          >
-            <GameActionIcon action="new-game" />
-          </ActionButton>
-          <ActionButton
-            className="game-icon-button"
-            aria-label="Quit game"
-            title="Quit game"
-            onClick={() => setConfirmation({ type: "quit" })}
-          >
-            <GameActionIcon action="quit" />
-          </ActionButton>
           {gameId === "chess" && (
             <RotateBoardButton
               rotated={boardRotated}
@@ -5885,7 +5899,7 @@ function HomeApp() {
                 rulebook={rulebooks[activeGame.game_id]}
               />
               <ActionButton
-                className="game-icon-button"
+                className="game-icon-button quit-game-button"
                 aria-label="Quit game"
                 title="Quit game"
                 onClick={() => setConfirmQuitGame(true)}
