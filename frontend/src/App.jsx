@@ -604,6 +604,55 @@ function RoomInvitationForm({ token, roomId }) {
   );
 }
 
+function RoomInvitationList({ invitations, games, busyInvitation, onAccept, onDecline }) {
+  if (!invitations.length) return null;
+  return (
+    <div className="room-invitation-list">
+      {invitations.map((invitation) => {
+        const gameName = games.find((game) => game.id === invitation.game_id)?.name
+          || invitation.game_id;
+        return (
+          <article className="room-invitation-card" key={invitation.id}>
+            <div>
+              <div className="room-invitation-card-heading">
+                <strong>{invitation.room_name}</strong>
+                <span className="room-invitation-active-label">Active · joinable</span>
+              </div>
+              <p>
+                @{invitation.invited_by} invited you to play {gameName}.
+                {" "}{invitation.players} of {invitation.max_players} players are in.
+              </p>
+              {invitation.stake_kobo > 0 && (
+                <p>Stake: {formatNaira(invitation.stake_kobo)} per player.</p>
+              )}
+              <time dateTime={invitation.created_at}>
+                Invited {new Date(invitation.created_at).toLocaleString()}
+              </time>
+            </div>
+            <div className="room-invitation-actions">
+              <ActionButton
+                className="btn"
+                onClick={() => onAccept(invitation)}
+                loading={busyInvitation === invitation.id}
+                disabled={busyInvitation !== null && busyInvitation !== invitation.id}
+              >
+                Join room
+              </ActionButton>
+              <ActionButton
+                className="link"
+                onClick={() => onDecline(invitation.id)}
+                disabled={busyInvitation !== null}
+              >
+                Decline
+              </ActionButton>
+            </div>
+          </article>
+        );
+      })}
+    </div>
+  );
+}
+
 function PracticeRoomChat({ token, roomId, username }) {
   const [messages, setMessages] = useState([]);
   const [hasOlderMessages, setHasOlderMessages] = useState(false);
@@ -4757,6 +4806,9 @@ function HomeApp() {
     window.location.hash === "#predictions"
     || new URLSearchParams(window.location.search).get("payment") === "wallet"
   ));
+  const [practiceRoomsFocused, setPracticeRoomsFocused] = useState(
+    () => window.location.hash === "#practice-rooms",
+  );
   const authRedirectTimer = useRef(null);
   const restoredResumeUsername = useRef("");
   const [selectedSquare, setSelectedSquare] = useState(null);
@@ -4776,6 +4828,8 @@ function HomeApp() {
   const [roomInvitations, setRoomInvitations] = useState([]);
   const [roomInvitationsError, setRoomInvitationsError] = useState("");
   const [busyInvitation, setBusyInvitation] = useState(null);
+  const [invitationCenterOpen, setInvitationCenterOpen] = useState(false);
+  const [roomInvitationsLoaded, setRoomInvitationsLoaded] = useState(false);
   const [creatingRoom, setCreatingRoom] = useState(false);
   const [reportRoomId, setReportRoomId] = useState(null);
   const [gameActionPending, setGameActionPending] = useState(false);
@@ -4785,9 +4839,26 @@ function HomeApp() {
   const profileRequestId = useRef(0);
   const loadedResults = useRef("");
   const waitingRoom = rooms.find((room) => room.id === waitingRoomId) || null;
-  const roomFocus = Boolean(session && waitingRoom && !activeGame && !soloGameOpen);
+  const invitationFocus = Boolean(session && invitationCenterOpen);
+  const gameFocus = Boolean((activeGame || soloGameOpen) && !invitationFocus);
+  const roomFocus = Boolean(
+    session && waitingRoom && !activeGame && !soloGameOpen && !invitationFocus,
+  );
+  const practiceRoomsFocus = Boolean(
+    practiceRoomsFocused
+    && !activeGame
+    && !soloGameOpen
+    && !roomFocus
+    && !invitationFocus
+    && !virtualGamesFocused,
+  );
   const predictionFocus = Boolean(
-    virtualGamesFocused && !activeGame && !soloGameOpen && !roomFocus,
+    virtualGamesFocused
+    && !activeGame
+    && !soloGameOpen
+    && !roomFocus
+    && !invitationFocus
+    && !practiceRoomsFocus,
   );
   const waitingRoomKey = session && !activeGame
     ? rooms
@@ -4872,7 +4943,7 @@ function HomeApp() {
       saveResumeContext(session.username, { kind: "solo", gameId: soloGameId });
     } else if (startRoomsAfterAuth) {
       setStartRoomsAfterAuth(false);
-      window.setTimeout(() => scrollToSection("practice-rooms"), 0);
+      window.setTimeout(() => openPracticeRooms(), 0);
     }
   }, [session, startSoloAfterAuth, startRoomsAfterAuth, soloGameId]);
   useEffect(() => () => {
@@ -4905,16 +4976,25 @@ function HomeApp() {
     if (roomFocus) window.scrollTo({ top: 0, behavior: "smooth" });
   }, [roomFocus]);
   useEffect(() => {
+    if (practiceRoomsFocus) window.scrollTo({ top: 0, behavior: "smooth" });
+  }, [practiceRoomsFocus]);
+  useEffect(() => {
     if (predictionFocus) window.scrollTo({ top: 0, behavior: "smooth" });
   }, [predictionFocus]);
+  useEffect(() => {
+    if (invitationFocus) window.scrollTo({ top: 0, behavior: "smooth" });
+  }, [invitationFocus]);
   useEffect(() => {
     if (!session) {
       invitationRequestId.current += 1;
       setRoomInvitations([]);
       setRoomInvitationsError("");
+      setRoomInvitationsLoaded(false);
+      setInvitationCenterOpen(false);
       return undefined;
     }
 
+    setRoomInvitationsLoaded(false);
     let refreshing = false;
     const refresh = () => {
       if (refreshing) return;
@@ -5261,11 +5341,15 @@ function HomeApp() {
     setRoomInvitationsError("");
     try {
       const invitations = await api.getRoomInvitations(session.token);
-      if (requestId === invitationRequestId.current) setRoomInvitations(invitations);
+      if (requestId === invitationRequestId.current) {
+        setRoomInvitations(invitations);
+        setRoomInvitationsLoaded(true);
+      }
       return invitations;
     } catch (error) {
       if (requestId === invitationRequestId.current) {
         setRoomInvitationsError(error.message);
+        setRoomInvitationsLoaded(true);
       }
       throw error;
     }
@@ -5289,17 +5373,39 @@ function HomeApp() {
   }
 
   function enterWaitingRoom(roomId) {
+    openPracticeRooms();
     setWaitingRoomId(roomId);
   }
 
   function closeWaitingRoom() {
     setWaitingRoomId(null);
-    window.setTimeout(() => scrollToSection("practice-rooms"), 0);
+  }
+
+  function openPracticeRooms(event) {
+    if (event) event.preventDefault();
+    setPracticeRoomsFocused(true);
+    setVirtualGamesFocused(false);
+    window.history.replaceState(
+      {},
+      "",
+      `${window.location.pathname}${window.location.search}#practice-rooms`,
+    );
+  }
+
+  function closePracticeRooms() {
+    setPracticeRoomsFocused(false);
+    window.history.replaceState(
+      {},
+      "",
+      `${window.location.pathname}${window.location.search}`,
+    );
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function openVirtualGames(event) {
     event.preventDefault();
     setVirtualGamesFocused(true);
+    setPracticeRoomsFocused(false);
     window.history.replaceState(
       {},
       "",
@@ -5315,6 +5421,15 @@ function HomeApp() {
       `${window.location.pathname}${window.location.search}`,
     );
     window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function openInvitationCenter() {
+    setInvitationCenterOpen(true);
+    reloadInvitations().catch(() => {});
+  }
+
+  function closeInvitationCenter() {
+    setInvitationCenterOpen(false);
   }
 
   async function createRoom(e) {
@@ -5701,7 +5816,7 @@ function HomeApp() {
       requestAuthenticationForPlay("others");
       return;
     }
-    scrollToSection("practice-rooms");
+    openPracticeRooms();
   }
 
   function openSoloGame(selectedGameId) {
@@ -5755,14 +5870,14 @@ function HomeApp() {
     .join("");
 
   return (
-    <div id="home" className={`page${showSelectedGameOptions && selectedGame ? " has-mobile-game-options" : ""}${activeGame || soloGameOpen ? " game-focus" : ""}${roomFocus ? " room-focus" : ""}${predictionFocus ? " prediction-focus" : ""}`}>
+    <div id="home" className={`page${showSelectedGameOptions && selectedGame ? " has-mobile-game-options" : ""}${gameFocus ? " game-focus" : ""}${roomFocus ? " room-focus" : ""}${practiceRoomsFocus ? " practice-rooms-focus" : ""}${predictionFocus ? " prediction-focus" : ""}${invitationFocus ? " invitation-focus" : ""}`}>
       <ControllerNavigation />
       <nav className="site-nav">
         <span className="logo">Aus<b>Play</b></span>
         <div className="primary-nav" aria-label="Main navigation">
           <a className="nav-anchor" href="#home">Home</a>
           <a className="nav-anchor" href="#games">Games</a>
-          <a className="nav-anchor" href="#practice-rooms">Practice Rooms</a>
+          <a className="nav-anchor" href="#practice-rooms" onClick={openPracticeRooms}>Practice Rooms</a>
           <a className="nav-anchor" href="#predictions" onClick={openVirtualGames}>Virtual Games</a>
         </div>
         <div className="nav-links">
@@ -5818,7 +5933,7 @@ function HomeApp() {
           {toastMessage}
         </div>
       )}
-      {session && roomInvitationsError && !roomInvitations[0] && (
+      {session && !invitationFocus && roomInvitationsError && !roomInvitations[0] && (
         <div className="room-invitation-toast error" role="alert" aria-live="assertive">
           <div>
             <strong>Room invitations could not be checked</strong>
@@ -5832,7 +5947,7 @@ function HomeApp() {
           </ActionButton>
         </div>
       )}
-      {session && roomInvitations[0] && (
+      {session && !invitationFocus && roomInvitations[0] && (
         <div className="room-invitation-toast" role="status" aria-live="polite">
           <div>
             <strong>Practice room invitation</strong>
@@ -5853,7 +5968,7 @@ function HomeApp() {
             </ActionButton>
             <ActionButton
               className="link"
-              onClick={() => scrollToSection("practice-rooms")}
+              onClick={openInvitationCenter}
             >
               View invitations
             </ActionButton>
@@ -5887,7 +6002,7 @@ function HomeApp() {
             <ActionButton className="btn-secondary" onClick={playSelectedGameWithOthers}>
               Play with Friends
             </ActionButton>
-            <ActionButton className="link hero-link" onClick={() => scrollToSection("practice-rooms")}>
+            <ActionButton className="link hero-link" onClick={openPracticeRooms}>
               Browse Practice Rooms
             </ActionButton>
           </div>
@@ -6122,6 +6237,11 @@ function HomeApp() {
             <h2>Practice rooms</h2>
           </div>
           <div className="room-heading-actions">
+            {practiceRoomsFocus && (
+              <ActionButton className="link" onClick={closePracticeRooms}>
+                Back to home
+              </ActionButton>
+            )}
             <p className="section-note">Rooms are private unless the host chooses to make one public.</p>
             <ActionButton className="link" onClick={() => reloadRooms().catch((err) => setNotice(err.message))}>
               {roomsLoading ? "Refreshing..." : "Refresh"}
@@ -6147,7 +6267,7 @@ function HomeApp() {
               <div className="room-invitations-heading">
                 <h3>Room invitations</h3>
                 {roomInvitations.length > 0 && (
-                  <span className="room-invitation-count">{roomInvitations.length} new</span>
+                  <span className="room-invitation-count">{roomInvitations.length} active</span>
                 )}
               </div>
               {roomInvitationsError && (
@@ -6161,44 +6281,16 @@ function HomeApp() {
                   </ActionButton>
                 </div>
               )}
-              <div className="room-invitation-list">
-                {roomInvitations.map((invitation) => {
-                  const invitationGameName = games.find(
-                    (game) => game.id === invitation.game_id,
-                  )?.name || invitation.game_id;
-                  return (
-                    <article className="room-invitation-card" key={invitation.id}>
-                      <div>
-                        <strong>{invitation.room_name}</strong>
-                        <p>
-                          @{invitation.invited_by} invited you to play {invitationGameName}.
-                          {" "}{invitation.players} of {invitation.max_players} players are in.
-                        </p>
-                        {invitation.stake_kobo > 0 && (
-                          <p>Stake: {formatNaira(invitation.stake_kobo)} per player.</p>
-                        )}
-                      </div>
-                      <div className="room-invitation-actions">
-                        <ActionButton
-                          className="btn"
-                          onClick={() => acceptRoomInvite(invitation)}
-                          loading={busyInvitation === invitation.id}
-                          disabled={busyInvitation !== null && busyInvitation !== invitation.id}
-                        >
-                          Join room
-                        </ActionButton>
-                        <ActionButton
-                          className="link"
-                          onClick={() => declineRoomInvite(invitation.id)}
-                          disabled={busyInvitation !== null}
-                        >
-                          Decline
-                        </ActionButton>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
+              <RoomInvitationList
+                invitations={roomInvitations}
+                games={games}
+                busyInvitation={busyInvitation}
+                onAccept={acceptRoomInvite}
+                onDecline={declineRoomInvite}
+              />
+              <ActionButton className="link" onClick={openInvitationCenter}>
+                View all invitations
+              </ActionButton>
             </section>
           )
         )}
@@ -6463,6 +6555,47 @@ function HomeApp() {
           </p>
         ) : null}
       </section>
+
+      {invitationFocus && (
+        <section className="room-invitation-center" aria-label="My room invitations">
+          <div className="room-invitation-center-header">
+            <div>
+              <p className="eyebrow">PRACTICE ROOMS</p>
+              <h1>My invitations</h1>
+              <p>Active invitations stay joinable while the room is waiting for its game to start.</p>
+            </div>
+            <div className="room-invitation-center-actions">
+              <ActionButton className="link" onClick={() => reloadInvitations().catch(() => {})}>
+                Refresh
+              </ActionButton>
+              <ActionButton className="link" onClick={closeInvitationCenter}>
+                Back
+              </ActionButton>
+            </div>
+          </div>
+          {roomInvitationsError && (
+            <div className="rooms-error">
+              <p role="alert">Could not load room invitations: {roomInvitationsError}</p>
+              <ActionButton className="link" onClick={() => reloadInvitations().catch(() => {})}>
+                Try again
+              </ActionButton>
+            </div>
+          )}
+          {!roomInvitationsLoaded && !roomInvitationsError ? (
+            <p className="empty-state" role="status">Loading your invitations...</p>
+          ) : roomInvitations.length ? (
+            <RoomInvitationList
+              invitations={roomInvitations}
+              games={games}
+              busyInvitation={busyInvitation}
+              onAccept={acceptRoomInvite}
+              onDecline={declineRoomInvite}
+            />
+          ) : !roomInvitationsError ? (
+            <p className="empty-state">You have no active invitations right now.</p>
+          ) : null}
+        </section>
+      )}
 
       {session && waitingRoom && (
         <section className="room-lobby-section" aria-label="Practice room waiting room">
