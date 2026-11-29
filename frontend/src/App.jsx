@@ -5950,7 +5950,7 @@ function HomeApp() {
       {session && !invitationFocus && roomInvitations[0] && (
         <div className="room-invitation-toast" role="status" aria-live="polite">
           <div>
-            <strong>Practice room invitation</strong>
+            <strong>Room invitation</strong>
             <p>
               @{roomInvitations[0].invited_by} invited you to
               {" "}{roomInvitations[0].room_name}.
