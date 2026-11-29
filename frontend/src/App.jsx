@@ -41,6 +41,7 @@ const GAME_ARTWORK = {
 const RESUME_CONTEXT_PREFIX = "ausplay.resume.";
 const GAME_STATE_CACHE_PREFIX = "ausplay.game-state.";
 const SOLO_DRAUGHTS_STATE_PREFIX = "ausplay.solo-draughts.";
+const ROOM_INVITATION_READ_PREFIX = "ausplay.room-invitations.read.";
 const COMPUTER_DIFFICULTIES = ["easy", "medium", "hard"];
 const RESUMABLE_SOLO_GAME_IDS = new Set([
   "chess",
@@ -90,6 +91,14 @@ function roomGameCacheKey(username, roomId) {
 
 function soloGameCacheKey(username, gameId) {
   return `${GAME_STATE_CACHE_PREFIX}${username.toLowerCase()}.solo.${gameId}`;
+}
+
+function roomInvitationReadStorageKey(username) {
+  return `${ROOM_INVITATION_READ_PREFIX}${username.toLowerCase()}`;
+}
+
+function roomInvitationReadKey(invitation) {
+  return `${invitation.id}:${invitation.created_at}`;
 }
 
 function readCachedGame(key, isValid) {
@@ -604,19 +613,55 @@ function RoomInvitationForm({ token, roomId }) {
   );
 }
 
-function RoomInvitationList({ invitations, games, busyInvitation, onAccept, onDecline }) {
+function RoomInvitationBell({ unreadCount, error, isOpen, onClick, className = "" }) {
+  const label = error
+    ? "Open room invitations; notifications could not be refreshed"
+    : `Open room invitations${unreadCount ? `, ${unreadCount} unread` : ""}`;
+  return (
+    <button
+      className={`room-invitation-bell ${className}`.trim()}
+      type="button"
+      aria-label={label}
+      aria-expanded={isOpen}
+      onClick={onClick}
+    >
+      <NavigationIcon name="bell" />
+      {error ? (
+        <span className="room-invitation-bell-badge error" aria-hidden="true">!</span>
+      ) : unreadCount > 0 ? (
+        <span className="room-invitation-bell-badge" aria-hidden="true">
+          {unreadCount > 9 ? "9+" : unreadCount}
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
+function RoomInvitationList({
+  invitations,
+  games,
+  busyInvitation,
+  readInvitationKeys,
+  onAccept,
+  onDecline,
+  onMarkRead,
+}) {
   if (!invitations.length) return null;
   return (
     <div className="room-invitation-list">
       {invitations.map((invitation) => {
         const gameName = games.find((game) => game.id === invitation.game_id)?.name
           || invitation.game_id;
+        const isRead = readInvitationKeys.has(roomInvitationReadKey(invitation));
         return (
           <article className="room-invitation-card" key={invitation.id}>
             <div>
               <div className="room-invitation-card-heading">
                 <strong>{invitation.room_name}</strong>
                 <span className="room-invitation-active-label">Active · joinable</span>
+                <span className={isRead ? "room-invitation-read-label" : "room-invitation-unread-label"}>
+                  {isRead ? "Read" : "Unread"}
+                </span>
               </div>
               <p>
                 @{invitation.invited_by} invited you to play {gameName}.
@@ -645,6 +690,15 @@ function RoomInvitationList({ invitations, games, busyInvitation, onAccept, onDe
               >
                 Decline
               </ActionButton>
+              {!isRead && (
+                <ActionButton
+                  className="link"
+                  onClick={() => onMarkRead(invitation)}
+                  disabled={busyInvitation !== null}
+                >
+                  Mark as read
+                </ActionButton>
+              )}
             </div>
           </article>
         );
@@ -1945,6 +1999,7 @@ function NavigationIcon({ name }) {
     home: <path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1V10Z" />,
     games: <path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" />,
     play: <path d="M8 5.5v13l10-6.5-10-6.5Z" />,
+    bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" /><path d="M10 21h4" /></>,
     predict: <><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3" /><path d="M12 2v3M22 12h-3M12 22v-3M2 12h3" /></>,
     profile: <><circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></>,
   };
@@ -4583,7 +4638,7 @@ const GAME_DESCRIPTIONS = {
 };
 
 const ROOM_AVAILABILITY_LABELS = {
-  waiting: "Waiting for players",
+  waiting: "Waiting",
   full: "Full",
   "in-progress": "In progress",
   completed: "Completed",
@@ -4830,26 +4885,28 @@ function HomeApp() {
   const [busyInvitation, setBusyInvitation] = useState(null);
   const [invitationCenterOpen, setInvitationCenterOpen] = useState(false);
   const [roomInvitationsLoaded, setRoomInvitationsLoaded] = useState(false);
+  const [readInvitationKeys, setReadInvitationKeys] = useState(() => new Set());
+  const [invitationReadStateError, setInvitationReadStateError] = useState("");
   const [creatingRoom, setCreatingRoom] = useState(false);
   const [reportRoomId, setReportRoomId] = useState(null);
   const [gameActionPending, setGameActionPending] = useState(false);
   const [pendingSquare, setPendingSquare] = useState(null);
   const roomsRequestId = useRef(0);
   const invitationRequestId = useRef(0);
+  const invitationDialogRef = useRef(null);
   const profileRequestId = useRef(0);
   const loadedResults = useRef("");
   const waitingRoom = rooms.find((room) => room.id === waitingRoomId) || null;
-  const invitationFocus = Boolean(session && invitationCenterOpen);
-  const gameFocus = Boolean((activeGame || soloGameOpen) && !invitationFocus);
+  const invitationModalOpen = Boolean(session && invitationCenterOpen);
+  const gameFocus = Boolean(activeGame || soloGameOpen);
   const roomFocus = Boolean(
-    session && waitingRoom && !activeGame && !soloGameOpen && !invitationFocus,
+    session && waitingRoom && !activeGame && !soloGameOpen,
   );
   const practiceRoomsFocus = Boolean(
     practiceRoomsFocused
     && !activeGame
     && !soloGameOpen
     && !roomFocus
-    && !invitationFocus
     && !virtualGamesFocused,
   );
   const predictionFocus = Boolean(
@@ -4857,9 +4914,12 @@ function HomeApp() {
     && !activeGame
     && !soloGameOpen
     && !roomFocus
-    && !invitationFocus
     && !practiceRoomsFocus,
   );
+  const unreadInvitations = roomInvitations.filter(
+    (invitation) => !readInvitationKeys.has(roomInvitationReadKey(invitation)),
+  );
+  const notificationError = roomInvitationsError || invitationReadStateError;
   const waitingRoomKey = session && !activeGame
     ? rooms
       .filter((room) => room.viewer_is_seated && room.game_status === "not_started")
@@ -4982,8 +5042,40 @@ function HomeApp() {
     if (predictionFocus) window.scrollTo({ top: 0, behavior: "smooth" });
   }, [predictionFocus]);
   useEffect(() => {
-    if (invitationFocus) window.scrollTo({ top: 0, behavior: "smooth" });
-  }, [invitationFocus]);
+    if (!session?.username) {
+      setReadInvitationKeys(new Set());
+      setInvitationReadStateError("");
+      return;
+    }
+    try {
+      const serialized = window.localStorage.getItem(
+        roomInvitationReadStorageKey(session.username),
+      );
+      const storedKeys = serialized ? JSON.parse(serialized) : [];
+      if (!Array.isArray(storedKeys) || storedKeys.some((key) => typeof key !== "string")) {
+        throw new Error("Saved room invitation read status has an invalid format.");
+      }
+      setReadInvitationKeys(new Set(storedKeys));
+      setInvitationReadStateError("");
+    } catch (error) {
+      setReadInvitationKeys(new Set());
+      setInvitationReadStateError(`Could not load saved read status: ${error.message}`);
+    }
+  }, [session?.username]);
+  useEffect(() => {
+    if (!invitationModalOpen) return undefined;
+    const previousOverflow = document.body.style.overflow;
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") setInvitationCenterOpen(false);
+    };
+    invitationDialogRef.current?.focus();
+    document.body.style.overflow = "hidden";
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [invitationModalOpen]);
   useEffect(() => {
     if (!session) {
       invitationRequestId.current += 1;
@@ -4996,24 +5088,44 @@ function HomeApp() {
 
     setRoomInvitationsLoaded(false);
     let refreshing = false;
+    let stopped = false;
+    let retryDelay = 5000;
+    let timer = null;
+    const scheduleRefresh = (delay) => {
+      if (stopped) return;
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (document.visibilityState === "visible") refresh();
+        else scheduleRefresh(retryDelay);
+      }, delay);
+    };
     const refresh = () => {
-      if (refreshing) return;
+      if (refreshing || stopped) return;
       refreshing = true;
       reloadInvitations()
-        .catch(() => {})
+        .then(() => {
+          retryDelay = 5000;
+        })
+        .catch(() => {
+          retryDelay = Math.min(retryDelay * 2, 60000);
+        })
         .finally(() => {
           refreshing = false;
+          scheduleRefresh(retryDelay);
         });
     };
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "visible") return;
+      if (timer !== null) window.clearTimeout(timer);
+      refresh();
+    };
     refresh();
-    const interval = window.setInterval(() => {
-      if (document.visibilityState === "visible") refresh();
-    }, 5000);
-    document.addEventListener("visibilitychange", refresh);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
+      stopped = true;
       invitationRequestId.current += 1;
-      window.clearInterval(interval);
-      document.removeEventListener("visibilitychange", refresh);
+      if (timer !== null) window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [session?.token]);
   useEffect(() => {
@@ -5353,6 +5465,35 @@ function HomeApp() {
       }
       throw error;
     }
+  }
+
+  function saveReadInvitationKeys(nextKeys) {
+    try {
+      window.localStorage.setItem(
+        roomInvitationReadStorageKey(session.username),
+        JSON.stringify([...nextKeys]),
+      );
+    } catch (error) {
+      setInvitationReadStateError(`Could not save read status: ${error.message}`);
+      return false;
+    }
+    setReadInvitationKeys(nextKeys);
+    setInvitationReadStateError("");
+    return true;
+  }
+
+  function markRoomInviteRead(invitation) {
+    const nextKeys = new Set(readInvitationKeys);
+    nextKeys.add(roomInvitationReadKey(invitation));
+    saveReadInvitationKeys(nextKeys);
+  }
+
+  function markAllRoomInvitationsRead() {
+    const nextKeys = new Set(readInvitationKeys);
+    roomInvitations.forEach((invitation) => {
+      nextKeys.add(roomInvitationReadKey(invitation));
+    });
+    saveReadInvitationKeys(nextKeys);
   }
 
   async function openGame(room) {
@@ -5870,7 +6011,7 @@ function HomeApp() {
     .join("");
 
   return (
-    <div id="home" className={`page${showSelectedGameOptions && selectedGame ? " has-mobile-game-options" : ""}${gameFocus ? " game-focus" : ""}${roomFocus ? " room-focus" : ""}${practiceRoomsFocus ? " practice-rooms-focus" : ""}${predictionFocus ? " prediction-focus" : ""}${invitationFocus ? " invitation-focus" : ""}`}>
+    <div id="home" className={`page${showSelectedGameOptions && selectedGame ? " has-mobile-game-options" : ""}${gameFocus ? " game-focus" : ""}${roomFocus ? " room-focus" : ""}${practiceRoomsFocus ? " practice-rooms-focus" : ""}${predictionFocus ? " prediction-focus" : ""}`}>
       <ControllerNavigation />
       <nav className="site-nav">
         <span className="logo">Aus<b>Play</b></span>
@@ -5893,6 +6034,12 @@ function HomeApp() {
                 <span className="avatar avatar-small" aria-hidden="true">{profileInitials || "A"}</span>
                 <span>{profileDisplayName}</span>
               </ActionButton>
+              <RoomInvitationBell
+                unreadCount={unreadInvitations.length}
+                error={Boolean(notificationError)}
+                isOpen={invitationModalOpen}
+                onClick={openInvitationCenter}
+              />
               <ActionButton className="link" onClick={logOut}>
                 Log out
               </ActionButton>
@@ -5927,55 +6074,21 @@ function HomeApp() {
           <small>Profile</small>
         </button>
       </nav>
+      {session && (gameFocus || roomFocus || practiceRoomsFocus || predictionFocus) && (
+        <RoomInvitationBell
+          unreadCount={unreadInvitations.length}
+          error={Boolean(notificationError)}
+          isOpen={invitationModalOpen}
+          onClick={openInvitationCenter}
+          className="room-invitation-bell-floating"
+        />
+      )}
 
       {toastMessage && (
         <div className="toast-notification" role="status" aria-live="polite" aria-atomic="true">
           {toastMessage}
         </div>
       )}
-      {session && !invitationFocus && roomInvitationsError && !roomInvitations[0] && (
-        <div className="room-invitation-toast error" role="alert" aria-live="assertive">
-          <div>
-            <strong>Room invitations could not be checked</strong>
-            <p>{roomInvitationsError}</p>
-          </div>
-          <ActionButton
-            className="link"
-            onClick={() => reloadInvitations().catch(() => {})}
-          >
-            Try again
-          </ActionButton>
-        </div>
-      )}
-      {session && !invitationFocus && roomInvitations[0] && (
-        <div className="room-invitation-toast" role="status" aria-live="polite">
-          <div>
-            <strong>Room invitation</strong>
-            <p>
-              @{roomInvitations[0].invited_by} invited you to
-              {" "}{roomInvitations[0].room_name}.
-              {roomInvitations.length > 1 && ` You have ${roomInvitations.length - 1} more.`}
-            </p>
-          </div>
-          <div className="room-invitation-toast-actions">
-            <ActionButton
-              className="btn"
-              onClick={() => acceptRoomInvite(roomInvitations[0])}
-              loading={busyInvitation === roomInvitations[0].id}
-              disabled={busyInvitation !== null && busyInvitation !== roomInvitations[0].id}
-            >
-              Join room
-            </ActionButton>
-            <ActionButton
-              className="link"
-              onClick={openInvitationCenter}
-            >
-              View invitations
-            </ActionButton>
-          </div>
-        </div>
-      )}
-
       {mode && !session ? (
         <AuthForm
           mode={mode}
@@ -6260,39 +6373,25 @@ function HomeApp() {
             )}
           </div>
         </div>
-        {session && (
-          (roomInvitations.length > 0 || roomInvitationsError)
-          && (
-            <section className="room-invitations" aria-label="Practice room invitations">
-              <div className="room-invitations-heading">
-                <h3>Room invitations</h3>
-                {roomInvitations.length > 0 && (
-                  <span className="room-invitation-count">{roomInvitations.length} active</span>
-                )}
-              </div>
-              {roomInvitationsError && (
-                <div className="rooms-error">
-                  <p role="alert">Could not load room invitations: {roomInvitationsError}</p>
-                  <ActionButton
-                    className="link"
-                    onClick={() => reloadInvitations().catch(() => {})}
-                  >
-                    Try again
-                  </ActionButton>
-                </div>
-              )}
-              <RoomInvitationList
-                invitations={roomInvitations}
-                games={games}
-                busyInvitation={busyInvitation}
-                onAccept={acceptRoomInvite}
-                onDecline={declineRoomInvite}
-              />
-              <ActionButton className="link" onClick={openInvitationCenter}>
-                View all invitations
-              </ActionButton>
-            </section>
-          )
+        {session && roomInvitations.length > 0 && (
+          <section className="room-invitations" aria-label="Practice room invitations">
+            <div className="room-invitations-heading">
+              <h3>Room invitations</h3>
+              <span className="room-invitation-count">{roomInvitations.length} active</span>
+            </div>
+            <RoomInvitationList
+              invitations={roomInvitations}
+              games={games}
+              busyInvitation={busyInvitation}
+              readInvitationKeys={readInvitationKeys}
+              onAccept={acceptRoomInvite}
+              onDecline={declineRoomInvite}
+              onMarkRead={markRoomInviteRead}
+            />
+            <ActionButton className="link" onClick={openInvitationCenter}>
+              View all invitations
+            </ActionButton>
+          </section>
         )}
         {session ? (
           <form className="card room-form" onSubmit={createRoom}>
@@ -6412,6 +6511,9 @@ function HomeApp() {
             {filteredRooms.map((room) => {
               const availability = getRoomAvailability(room);
               const gameName = games.find((game) => game.id === room.game_id)?.name || room.game_id;
+              const canEditStake = Boolean(
+                session && room.viewer_is_host && room.game_status === "not_started",
+              );
               return (
                 <div
                   className="card room-card"
@@ -6419,31 +6521,37 @@ function HomeApp() {
                   key={room.id}
                 >
                   <div className="room-card-heading">
-                    <h3>{room.name}</h3>
-                    <span className={`room-status ${availability}`}>
-                      {ROOM_AVAILABILITY_LABELS[availability]}
-                    </span>
+                    <div className="room-card-title">
+                      <h3>{room.name}</h3>
+                      <p className="room-card-meta">
+                        <span>{gameName}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>@<PlayerProfileLink username={room.host} /></span>
+                        <span aria-hidden="true">·</span>
+                        <span>{room.is_public ? "Public" : "Private"}</span>
+                      </p>
+                    </div>
+                    <div className="room-card-state">
+                      <span className={`room-status ${availability}`}>
+                        {ROOM_AVAILABILITY_LABELS[availability]}
+                      </span>
+                      <span className="room-capacity" aria-label={`${room.players} of ${room.max_players} players`}>
+                        <span aria-hidden="true">♟ </span>{room.players}/{room.max_players}
+                      </span>
+                    </div>
                   </div>
-                  <div className="room-meta">
-                    <span className="room-game-name">{gameName}</span>
-                    <span>Hosted by <PlayerProfileLink username={room.host} /></span>
-                    <span>{room.is_public ? "Public room" : "Private room"}</span>
-                  </div>
-                  <p className="room-capacity">
-                    <span aria-hidden="true">♟</span> {room.players} of {room.max_players} players
-                  </p>
-                  {room.stake_kobo > 0 && (
-                    <p className="room-capacity">
-                      Stake: {formatNaira(room.stake_kobo)} per player
+                  {room.stake_kobo > 0 && !canEditStake && (
+                    <p className="room-card-stake">
+                      {formatNaira(room.stake_kobo)} / player
                     </p>
                   )}
-                  {session && room.viewer_is_host && room.game_status === "not_started" && (
+                  {canEditStake && (
                     <form
                       className="room-stake-editor"
                       onSubmit={(event) => saveRoomStake(event, room)}
                     >
                       <label htmlFor={`room-stake-${room.id}`}>
-                        Stake per player (NGN; 0 for free)
+                        Stake (NGN, 0 = free)
                         <input
                           id={`room-stake-${room.id}`}
                           type="number"
@@ -6464,82 +6572,55 @@ function HomeApp() {
                         loading={savingRoomStake === room.id}
                         disabled={savingRoomStake !== null && savingRoomStake !== room.id}
                       >
-                        Save stake
+                        Save
                       </ActionButton>
-                      <p className="section-note">
-                        Changes apply to all players when the game starts.
-                      </p>
                     </form>
                   )}
-                  {rulebooks[room.game_id] && (
-                    <details className="room-rules">
-                      <summary>{rulebooks[room.game_id].title}</summary>
-                      <p>{rulebooks[room.game_id].content}</p>
-                    </details>
-                  )}
-                  {session && room.viewer_is_seated && (
-                    room.game_status === "active" || room.game_status === "finished"
-                  ) && (
-                    <ActionButton className="btn room-join" onClick={() => openGame(room)}>
-                      {room.game_status === "active" ? "Open Game" : "View Result"}
-                    </ActionButton>
-                  )}
-                  {session && availability === "waiting" && !room.viewer_is_seated && (
-                    <ActionButton
-                      className="btn room-join"
-                      onClick={() => joinRoom(room)}
-                      disabled={busyRoom === room.id}
-                    >
-                      {busyRoom === room.id ? "Joining..." : "Join Room"}
-                    </ActionButton>
-                  )}
-                  {session && room.viewer_is_seated && room.game_status === "not_started" && (
-                    <>
-                      <p className="room-unavailable">
-                        {room.viewer_is_host
-                          ? room.players === 1
-                            ? "Your room is ready. No one else has joined yet."
-                            : `${room.players} players have joined. Waiting for the game to start.`
-                          : "You’re in. Waiting for the game to start."}
-                      </p>
+                  <div className="room-card-actions">
+                    {session && room.viewer_is_seated && (
+                      room.game_status === "active" || room.game_status === "finished"
+                    ) && (
+                      <ActionButton className="btn room-join" onClick={() => openGame(room)}>
+                        {room.game_status === "active" ? "Open" : "Result"}
+                      </ActionButton>
+                    )}
+                    {session && availability === "waiting" && !room.viewer_is_seated && (
+                      <ActionButton
+                        className="btn room-join"
+                        onClick={() => joinRoom(room)}
+                        disabled={busyRoom === room.id}
+                      >
+                        {busyRoom === room.id ? "Joining..." : "Join"}
+                      </ActionButton>
+                    )}
+                    {session && room.viewer_is_seated && room.game_status === "not_started" && (
                       <ActionButton
                         className="btn room-join"
                         onClick={() => enterWaitingRoom(room.id)}
                       >
-                        Enter waiting room
+                        Open room
                       </ActionButton>
-                    </>
-                  )}
-                  {!session && availability === "waiting" && (
-                    <p className="room-unavailable">Log in to join this room.</p>
-                  )}
-                  {availability === "full" && (
-                    <p className="room-unavailable">This room is at capacity.</p>
-                  )}
-                  {availability === "in-progress" && !room.viewer_is_seated && (
-                    <p className="room-unavailable">This game is in progress; new players cannot join.</p>
-                  )}
-                  {availability === "completed" && !room.viewer_is_seated && (
-                    <p className="room-unavailable">Results are available to players in this room.</p>
-                  )}
-                  {session && (
-                    <>
+                    )}
+                    {!session && availability === "waiting" && (
+                      <p className="room-unavailable">Log in to join.</p>
+                    )}
+                    {session && (
                       <ActionButton
                         className="link report-toggle"
                         onClick={() => setReportRoomId(reportRoomId === room.id ? null : room.id)}
                       >
-                        {reportRoomId === room.id ? "Cancel report" : "Report room"}
+                        {reportRoomId === room.id ? "Cancel" : "Report"}
                       </ActionButton>
-                      {reportRoomId === room.id && (
-                        <RoomReportForm
-                          token={session.token}
-                          roomId={room.id}
-                          onCancel={() => setReportRoomId(null)}
-                          onSubmitted={() => setReportRoomId(null)}
-                          onNotice={setNotice}
-                        />
-                      )}
-                    </>
+                    )}
+                  </div>
+                  {session && reportRoomId === room.id && (
+                    <RoomReportForm
+                      token={session.token}
+                      roomId={room.id}
+                      onCancel={() => setReportRoomId(null)}
+                      onSubmitted={() => setReportRoomId(null)}
+                      onNotice={setNotice}
+                    />
                   )}
                 </div>
               );
@@ -6556,45 +6637,72 @@ function HomeApp() {
         ) : null}
       </section>
 
-      {invitationFocus && (
-        <section className="room-invitation-center" aria-label="My room invitations">
-          <div className="room-invitation-center-header">
-            <div>
-              <p className="eyebrow">PRACTICE ROOMS</p>
-              <h1>My invitations</h1>
-              <p>Active invitations stay joinable while the room is waiting for its game to start.</p>
+      {invitationModalOpen && (
+        <div
+          className="room-invitation-modal-backdrop"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) closeInvitationCenter();
+          }}
+        >
+          <section
+            id="room-invitation-dialog"
+            className="room-invitation-center"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="room-invitation-dialog-title"
+            tabIndex={-1}
+            ref={invitationDialogRef}
+          >
+            <div className="room-invitation-center-header">
+              <div>
+                <p className="eyebrow">PRACTICE ROOMS</p>
+                <h2 id="room-invitation-dialog-title">Room invitations</h2>
+                <p>Active invitations can be joined until the game starts.</p>
+              </div>
+              <div className="room-invitation-center-actions">
+                {unreadInvitations.length > 0 && (
+                  <ActionButton className="link" onClick={markAllRoomInvitationsRead}>
+                    Mark all read
+                  </ActionButton>
+                )}
+                <ActionButton className="link" onClick={() => reloadInvitations().catch(() => {})}>
+                  Refresh
+                </ActionButton>
+                <ActionButton className="link" onClick={closeInvitationCenter}>
+                  Close
+                </ActionButton>
+              </div>
             </div>
-            <div className="room-invitation-center-actions">
-              <ActionButton className="link" onClick={() => reloadInvitations().catch(() => {})}>
-                Refresh
-              </ActionButton>
-              <ActionButton className="link" onClick={closeInvitationCenter}>
-                Back
-              </ActionButton>
-            </div>
-          </div>
-          {roomInvitationsError && (
-            <div className="rooms-error">
-              <p role="alert">Could not load room invitations: {roomInvitationsError}</p>
-              <ActionButton className="link" onClick={() => reloadInvitations().catch(() => {})}>
-                Try again
-              </ActionButton>
-            </div>
-          )}
-          {!roomInvitationsLoaded && !roomInvitationsError ? (
-            <p className="empty-state" role="status">Loading your invitations...</p>
-          ) : roomInvitations.length ? (
-            <RoomInvitationList
-              invitations={roomInvitations}
-              games={games}
-              busyInvitation={busyInvitation}
-              onAccept={acceptRoomInvite}
-              onDecline={declineRoomInvite}
-            />
-          ) : !roomInvitationsError ? (
-            <p className="empty-state">You have no active invitations right now.</p>
-          ) : null}
-        </section>
+            {roomInvitationsError && (
+              <div className="rooms-error">
+                <p role="alert">Could not load room invitations: {roomInvitationsError}</p>
+                <ActionButton className="link" onClick={() => reloadInvitations().catch(() => {})}>
+                  Try again
+                </ActionButton>
+              </div>
+            )}
+            {invitationReadStateError && (
+              <div className="rooms-error">
+                <p role="alert">{invitationReadStateError}</p>
+              </div>
+            )}
+            {!roomInvitationsLoaded && !roomInvitationsError ? (
+              <p className="empty-state" role="status">Loading your invitations...</p>
+            ) : roomInvitations.length ? (
+              <RoomInvitationList
+                invitations={roomInvitations}
+                games={games}
+                busyInvitation={busyInvitation}
+                readInvitationKeys={readInvitationKeys}
+                onAccept={acceptRoomInvite}
+                onDecline={declineRoomInvite}
+                onMarkRead={markRoomInviteRead}
+              />
+            ) : !roomInvitationsError ? (
+              <p className="empty-state">You have no active room invitations.</p>
+            ) : null}
+          </section>
+        </div>
       )}
 
       {session && waitingRoom && (
