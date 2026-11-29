@@ -1565,6 +1565,93 @@ function ConfirmDialog({ title, message, confirmLabel, onConfirm, onCancel }) {
   );
 }
 
+function CongratulationsDialog({
+  gameName,
+  level,
+  nextLevel,
+  isFinalLevel,
+  saving = false,
+  busyLabel = "Saving progress...",
+  errorMessage = "",
+  errorPrefix = "Could not continue: ",
+  retryLabel = "Retry",
+  continueDisabled = false,
+  onRetry,
+  onContinue,
+  onClose,
+}) {
+  const dialogRef = useRef(null);
+  const confettiColors = ["#f3c64e", "#73c78c", "#e06a5f", "#6db3e8", "#b487e8"];
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return undefined;
+    if (!dialog.open) dialog.showModal();
+    return () => {
+      if (dialog.open) dialog.close();
+    };
+  }, []);
+
+  return (
+    <dialog
+      className="confirm-dialog congratulations-dialog"
+      ref={dialogRef}
+      aria-labelledby="congratulations-title"
+      aria-describedby="congratulations-message"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+    >
+      <div className="congratulations-confetti" aria-hidden="true">
+        {Array.from({ length: 18 }, (_, index) => (
+          <span
+            key={index}
+            style={{
+              "--confetti-left": `${(index * 37) % 100}%`,
+              "--confetti-delay": `${(index % 6) * -0.22}s`,
+              "--confetti-color": confettiColors[index % confettiColors.length],
+            }}
+          />
+        ))}
+      </div>
+      <div className="congratulations-badge" aria-hidden="true">🏆</div>
+      <p className="eyebrow">LEVEL {level} COMPLETE</p>
+      <h2 id="congratulations-title">Congratulations!</h2>
+      <p id="congratulations-message">
+        You beat {gameName} on level {level}.
+        {isFinalLevel
+          ? " You have completed every level!"
+          : ` Ready for level ${nextLevel}?`}
+      </p>
+      {saving && <p className="congratulations-saving" role="status">{busyLabel}</p>}
+      {errorMessage && (
+        <div className="congratulations-error">
+          <p role="alert">{errorPrefix}{errorMessage}</p>
+          {onRetry && (
+            <button className="link" type="button" onClick={onRetry}>{retryLabel}</button>
+          )}
+        </div>
+      )}
+      <div className="confirm-dialog-actions">
+        <button className="link" type="button" onClick={onClose}>Stay here</button>
+        <button
+          className="btn"
+          type="button"
+          disabled={saving || Boolean(errorMessage) || continueDisabled}
+          onClick={onContinue}
+        >
+          {saving
+            ? "Saving..."
+            : isFinalLevel
+              ? `Play level ${level} again`
+              : `Continue to level ${nextLevel}`}
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
 function GameActionIcon({ action }) {
   return (
     <svg
@@ -2937,12 +3024,10 @@ function WhotCardFace({ number, suit }) {
         <b>{number}</b>
         {suit && <WhotSuitSymbol suit={suit} />}
       </span>
-      {suit ? (
-        <span className="whot-card-art">
+      <span className="whot-card-art">
+        {suit ? (
           <WhotSuitSymbol suit={suit} />
-        </span>
-      ) : (
-        <span className="whot-card-art">
+        ) : (
           <span className="whot-wild-symbol" aria-hidden="true">
             {Object.keys(WHOT_SUIT_NAMES).map((wildSuit) => (
               <WhotSuitSymbol
@@ -2952,9 +3037,9 @@ function WhotCardFace({ number, suit }) {
               />
             ))}
           </span>
-        </span>
-      )}
-      <strong className="whot-card-caption">{caption || "Whot!"}</strong>
+        )}
+        <strong className="whot-card-caption">{caption || "Whot!"}</strong>
+      </span>
       <span className="whot-card-corner whot-card-corner-bottom">
         <b>{number}</b>
         {suit && <WhotSuitSymbol suit={suit} />}
@@ -3092,6 +3177,7 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
   const [loadError, setLoadError] = useState("");
   const [saveError, setSaveError] = useState("");
   const [progressMessage, setProgressMessage] = useState("");
+  const [showCongratulations, setShowCongratulations] = useState(false);
   const [confirmation, setConfirmation] = useState(null);
   const [pendingLevel, setPendingLevel] = useState(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -3194,20 +3280,7 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
       .then(({ highest_level: savedLevel }) => {
         if (stopped) return;
         setHighestLevel(savedLevel);
-        const nextLevel = gameLevel + 1;
-        if (nextLevel <= savedLevel) {
-          setLevel(nextLevel);
-          setGameLevel(nextLevel);
-          setGame(createSoloDraughtsGame());
-          setSelectedSquare(null);
-          setThinking(false);
-          setProgressMessage(
-            savedLevel > highestLevel
-              ? `Level ${savedLevel} unlocked! Starting level ${nextLevel}.`
-              : `Starting level ${nextLevel}.`,
-          );
-          setRound((current) => current + 1);
-        } else if (gameLevel === 100) {
+        if (gameLevel === 100) {
           setProgressMessage("You completed the final level!");
         } else {
           setProgressMessage(`Level ${gameLevel} completed.`);
@@ -3223,6 +3296,12 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
       stopped = true;
     };
   }, [game.status, game.winner, gameLevel, progressLoaded, round, saveAttempt, token]);
+
+  useEffect(() => {
+    if (game.status === "finished" && game.winner === "player") {
+      setShowCongratulations(true);
+    }
+  }, [game.status, game.winner]);
 
   function chooseSquare(x, y) {
     if (
@@ -3252,6 +3331,7 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
   }
 
   function startNewGame() {
+    setShowCongratulations(false);
     setGame(createSoloDraughtsGame());
     setGameLevel(level);
     setSelectedSquare(null);
@@ -3262,6 +3342,7 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
   }
 
   function applyLevelChoice(selectedLevel) {
+    setShowCongratulations(false);
     setLevel(selectedLevel);
     setGameLevel(selectedLevel);
     setGame(createSoloDraughtsGame());
@@ -3440,6 +3521,35 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
           />
         </div>
       </div>
+      {showCongratulations && (
+        <CongratulationsDialog
+          gameName="Draughts"
+          level={gameLevel}
+          nextLevel={gameLevel + 1}
+          isFinalLevel={gameLevel >= 100}
+          saving={
+            progressSaving
+            || !progressLoaded
+            || (recordedRound.current !== round && !saveError)
+          }
+          busyLabel="Saving your level progress..."
+          errorMessage={saveError}
+          errorPrefix="Your win could not be saved: "
+          retryLabel="Retry saving"
+          onRetry={() => {
+            recordedRound.current = null;
+            setSaveAttempt((attempt) => attempt + 1);
+          }}
+          onContinue={() => {
+            if (gameLevel >= 100) {
+              startNewGame();
+            } else {
+              applyLevelChoice(gameLevel + 1);
+            }
+          }}
+          onClose={() => setShowCongratulations(false)}
+        />
+      )}
       {confirmation && (
         <ConfirmDialog
           title={confirmation === "quit"
@@ -3489,6 +3599,7 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
   const [selectedSquare, setSelectedSquare] = useState(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [confirmation, setConfirmation] = useState(null);
+  const [showCongratulations, setShowCongratulations] = useState(false);
   const gameName = gameId.charAt(0).toUpperCase() + gameId.slice(1);
 
   useEffect(() => {
@@ -3526,6 +3637,7 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
       setLevel(selectedLevel);
       setGame(result.session);
       setSelectedSquare(null);
+      setShowCongratulations(false);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -3587,6 +3699,24 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
     actionPending: pending,
     onSubmitScore: (value) => void submitAction({ action: "score", value }),
   };
+  const playerWon = Boolean(
+    game?.status === "finished"
+    && (
+      game.state.winner_user_id === game.viewer.user_id
+      || (
+        Array.isArray(game.state.winner_user_ids)
+        && game.state.winner_user_ids.length === 1
+        && game.state.winner_user_ids[0] === game.viewer.user_id
+      )
+    ),
+  );
+  const nextLevel = (game?.level || level) + 1;
+  const isFinalLevel = (game?.level || level) >= 100;
+
+  useEffect(() => {
+    if (playerWon) setShowCongratulations(true);
+  }, [playerWon]);
+
   return (
     <section
       className="game-section solo-game-section"
@@ -3707,6 +3837,26 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
             </ActionButton>
           )}
         </div>
+      )}
+      {showCongratulations && playerWon && (
+        <CongratulationsDialog
+          gameName={gameName}
+          level={game.level}
+          nextLevel={nextLevel}
+          isFinalLevel={isFinalLevel}
+          saving={pending}
+          busyLabel="Starting the next level..."
+          errorMessage={error}
+          errorPrefix="Could not start the next level: "
+          continueDisabled={pending}
+          onRetry={() => {
+            void startGame(isFinalLevel ? game.level : nextLevel);
+          }}
+          onContinue={() => {
+            void startGame(isFinalLevel ? game.level : nextLevel);
+          }}
+          onClose={() => setShowCongratulations(false)}
+        />
       )}
       {confirmation && (
         <ConfirmDialog
