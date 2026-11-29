@@ -1364,6 +1364,7 @@ function LudoBoard({ game, onRoll, onMove, actionPending }) {
                   playerName={players[player.color]}
                   isTurn={player.user_id === state.turn_user_id}
                   gameActive={state.status === "active"}
+                  turnStartedAt={game.turn_started_at}
                 />
                 <PlayerProfileLink username={players[player.color]} />
               </h3>
@@ -1415,17 +1416,24 @@ function PlayerProfileLink({ username, children }) {
   );
 }
 
-function TurnIndicator({ playerName, isTurn, gameActive = true }) {
+function TurnIndicator({ playerName, isTurn, gameActive = true, turnStartedAt }) {
   const state = !gameActive ? "finished" : isTurn ? "active" : "waiting";
   const label = !gameActive
     ? `${playerName}: game finished`
     : isTurn
       ? `${playerName}: to move`
       : `${playerName}: waiting`;
-  return <span className={`turn-indicator ${state}`} role="img" aria-label={label} title={label} />;
+  return (
+    <span className="turn-indicator-group">
+      <span className={`turn-indicator ${state}`} role="img" aria-label={label} title={label} />
+      {isTurn && gameActive && turnStartedAt && (
+        <TurnElapsedTime startedAt={turnStartedAt} />
+      )}
+    </span>
+  );
 }
 
-function GameTurnTimer({ game }) {
+function TurnElapsedTime({ startedAt }) {
   const [clock, setClock] = useState(Date.now());
 
   useEffect(() => {
@@ -1433,31 +1441,9 @@ function GameTurnTimer({ game }) {
     return () => window.clearInterval(timer);
   }, []);
 
-  const turnUserId = game.state.turn_user_id;
-  const startedAt = Date.parse(game.turn_started_at);
-  if (game.status !== "active" || turnUserId == null || !Number.isFinite(startedAt)) {
-    return null;
-  }
-
-  const players = [
-    ...(game.state.players || []),
-    ...(game.state.teams || []),
-  ];
-  const turnPlayer = players.find((player) => (
-    String(player.user_id) === String(turnUserId)
-  ));
-  const side = turnPlayer?.color
-    || turnPlayer?.side
-    || (game.state.red_player_id === turnUserId ? "red" : null)
-    || (game.state.black_player_id === turnUserId ? "black" : null)
-    || (game.state.white_player_id === turnUserId ? "white" : null);
-  const playerName = game.player_display_names?.[side]
-    || game.players?.[side]
-    || game.players?.[String(turnUserId)]
-    || turnPlayer?.username
-    || turnPlayer?.name
-    || "Current player";
-  const elapsedSeconds = Math.max(0, Math.floor((clock - startedAt) / 1000));
+  const startedAtMs = Date.parse(startedAt);
+  if (!Number.isFinite(startedAtMs)) return null;
+  const elapsedSeconds = Math.max(0, Math.floor((clock - startedAtMs) / 1000));
   const hours = Math.floor(elapsedSeconds / 3600);
   const minutes = Math.floor((elapsedSeconds % 3600) / 60);
   const seconds = elapsedSeconds % 60;
@@ -1466,11 +1452,9 @@ function GameTurnTimer({ game }) {
     : `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 
   return (
-    <p className="game-turn-timer">
-      <span>Turn time</span>
-      <strong>{playerName}</strong>
-      <time aria-label={`${elapsed} elapsed`}>{elapsed}</time>
-    </p>
+    <time className="turn-elapsed-time" aria-label={`${elapsed} on turn`}>
+      {elapsed}
+    </time>
   );
 }
 
@@ -2368,11 +2352,23 @@ function GameHelpButton({ gameId, gameName, rulebook }) {
   );
 }
 
-function BoardPlayerLabel({ name, username = name, side, isTurn, gameActive = true }) {
+function BoardPlayerLabel({
+  name,
+  username = name,
+  side,
+  isTurn,
+  gameActive = true,
+  turnStartedAt,
+}) {
   return (
     <div className="board-player-label">
       <strong>
-        <TurnIndicator playerName={name} isTurn={isTurn} gameActive={gameActive} />
+        <TurnIndicator
+          playerName={name}
+          isTurn={isTurn}
+          gameActive={gameActive}
+          turnStartedAt={turnStartedAt}
+        />
         <PlayerProfileLink username={username}>{name}</PlayerProfileLink>
       </strong>
       <span>{side}</span>
@@ -2419,6 +2415,7 @@ function ChessBoard({ game, selectedSquare, onSquareClick, actionPending, pendin
           side={topPlayerColor === "white" ? "White" : "Black"}
           isTurn={state.turn_user_id === state[`${topPlayerColor}_player_id`]}
           gameActive={state.status === "active"}
+          turnStartedAt={game.turn_started_at}
         />
         <div className="chess-board" role="grid" aria-label="Chess board">
           {boardRows.flatMap((row, displayY) => row.map((piece, displayX) => {
@@ -2454,6 +2451,7 @@ function ChessBoard({ game, selectedSquare, onSquareClick, actionPending, pendin
           side={bottomPlayerColor === "white" ? "White" : "Black"}
           isTurn={state.turn_user_id === state[`${bottomPlayerColor}_player_id`]}
           gameActive={state.status === "active"}
+          turnStartedAt={game.turn_started_at}
         />
       </div>
       <div className="game-info card">
@@ -2529,6 +2527,7 @@ function GolfScorecard({ game, onSubmitScore, actionPending }) {
                         playerName={players[golfer.user_id]}
                         isTurn={isOnTurn}
                         gameActive={state.status === "active"}
+                        turnStartedAt={game.turn_started_at}
                       />
                       <PlayerProfileLink username={players[golfer.user_id]} />
                       {golfer.user_id === viewer.user_id ? " (you)" : ""}
@@ -2628,6 +2627,7 @@ function PoloScorecard({ game, onSubmitScore, actionPending }) {
                         playerName={players[team.user_id]}
                         isTurn={isOnTurn}
                         gameActive={state.status === "active"}
+                        turnStartedAt={game.turn_started_at}
                       />
                       Team {index === 0 ? "A" : "B"} · <PlayerProfileLink username={players[team.user_id]} />
                       {team.user_id === viewer.user_id ? " (you)" : ""}
@@ -2733,6 +2733,7 @@ function SnookerScorecard({ game, onSubmitScore, actionPending }) {
                         playerName={players[player.user_id]}
                         isTurn={isOnTurn}
                         gameActive={state.status === "active"}
+                        turnStartedAt={game.turn_started_at}
                       />
                       <PlayerProfileLink username={players[player.user_id]} />
                       {player.user_id === viewer.user_id ? " (you)" : ""}
@@ -2963,6 +2964,7 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
                 playerName={players[player.user_id]}
                 isTurn={player.user_id === state.turn_user_id}
                 gameActive={state.status === "active"}
+                turnStartedAt={game.turn_started_at}
               />
               <PlayerProfileLink username={players[player.user_id]} />
               {player.user_id === viewer.user_id ? " (you)" : ""}
@@ -3183,12 +3185,7 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
       : game.turn === "player"
         ? "Your turn. Select a piece, then a highlighted destination."
         : "The system's turn.";
-  const soloTimerGame = {
-    status: game.status,
-    turn_started_at: new Date(turnStartedAt).toISOString(),
-    state: { turn_user_id: game.turn, players: [] },
-    players: { player: username, system: "Computer" },
-  };
+  const soloTurnStartedAt = new Date(turnStartedAt).toISOString();
 
   return (
     <section
@@ -3199,7 +3196,6 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
       <div className="game-toolbar">
         <div>
           <h2>{username} vs Computer</h2>
-          <GameTurnTimer game={soloTimerGame} />
         </div>
         <div className="room-actions">
           <ActionButton
@@ -3278,6 +3274,7 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
             side={boardRotated ? "Red · You" : "Black"}
             isTurn={boardRotated ? game.turn === "player" : game.turn === "computer"}
             gameActive={game.status === "active"}
+            turnStartedAt={soloTurnStartedAt}
           />
           <div className="draughts-board" aria-label="Solo Draughts board">
             {boardRows.flatMap((row, displayY) =>
@@ -3323,6 +3320,7 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
             side={boardRotated ? "Black" : "Red · You"}
             isTurn={boardRotated ? game.turn === "computer" : game.turn === "player"}
             gameActive={game.status === "active"}
+            turnStartedAt={soloTurnStartedAt}
           />
         </div>
       </div>
@@ -3482,7 +3480,6 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
       <div className="game-toolbar">
         <div>
           <h2>{username} vs Computer</h2>
-          {game?.status === "active" && <GameTurnTimer game={game} />}
         </div>
         <div className="room-actions">
           <ActionButton
@@ -5361,7 +5358,6 @@ function HomeApp() {
                     ? "Reconnecting to live updates"
                     : "Connecting to live updates"}
               </p>
-              <GameTurnTimer game={activeGame} />
             </div>
             <div className="room-actions">
               <GameHelpButton
@@ -5442,6 +5438,7 @@ function HomeApp() {
                     : activeGame.state.black_player_id
                 )}
                 gameActive={activeGame.state.status === "active"}
+                turnStartedAt={activeGame.turn_started_at}
               />
               <div className="draughts-board" aria-label="Draughts board">
                 {orientBoard180(activeGame.state.board, draughtsBoardRotated)
@@ -5490,6 +5487,7 @@ function HomeApp() {
                     : activeGame.state.red_player_id
                 )}
                 gameActive={activeGame.state.status === "active"}
+                turnStartedAt={activeGame.turn_started_at}
               />
             </div>
             <div className="game-info card">

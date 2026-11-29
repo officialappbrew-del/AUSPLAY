@@ -279,10 +279,6 @@ textarea { width:100%; min-height:96px; resize:vertical; border-radius:8px; bord
 .game-connection > span { width:8px; height:8px; flex:0 0 8px; border-radius:50%; background:var(--warning); }
 .game-connection.connected > span { background:var(--success); }
 .game-connection.reconnecting > span { background:var(--danger); }
-.game-turn-timer { display:flex; align-items:center; flex-wrap:wrap; gap:7px; margin:7px 0 0; font-size:12px; }
-.game-turn-timer > span { color:var(--muted); }
-.game-turn-timer strong { max-width:min(240px,55vw); overflow:hidden; color:var(--text); text-overflow:ellipsis; white-space:nowrap; }
-.game-turn-timer time { color:var(--accent); font-variant-numeric:tabular-nums; font-weight:700; }
 .game-icon-button { display:grid; place-items:center; width:44px; height:44px; padding:0; border:1px solid var(--border); border-radius:10px; background:var(--surface); color:var(--text); cursor:pointer; }
 .game-icon-button:hover { border-color:var(--accent); color:var(--accent); }
 .game-icon-button:disabled { cursor:not-allowed; opacity:.5; }
@@ -299,15 +295,17 @@ textarea { width:100%; min-height:96px; resize:vertical; border-radius:8px; bord
 .board-player-label { display:flex; justify-content:space-between; align-items:center; gap:12px; min-height:40px; padding:8px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface); }
 .board-player-label strong { display:flex; align-items:center; gap:8px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .board-player-label span { flex:0 0 auto; color:var(--muted); font-size:12px; text-transform:uppercase; }
+.turn-indicator-group { display:inline-flex; flex:0 0 auto; align-items:center; gap:7px; vertical-align:middle; }
 .turn-indicator { display:inline-block; flex:0 0 12px; width:12px; min-width:12px; height:12px; min-height:12px; margin-right:7px; border:1px solid #ffffffb3; border-radius:50%; vertical-align:middle; background:#e06a5f; box-shadow:0 0 0 3px #e06a5f44; }
-.board-player-label .turn-indicator { flex:0 0 12px; margin-right:0; color:transparent; font-size:0; line-height:0; text-transform:none; }
+.turn-indicator-group .turn-indicator { margin-right:0; }
+.board-player-label .turn-indicator { flex:0 0 12px; color:transparent; font-size:0; line-height:0; text-transform:none; }
+.turn-elapsed-time { color:var(--accent); font-size:11px; font-variant-numeric:tabular-nums; font-weight:700; line-height:1; white-space:nowrap; }
 .turn-indicator.active { background:#73c78c; box-shadow:0 0 0 3px #73c78c55; animation:turn-indicator-pulse 1.2s ease-in-out infinite; }
 .turn-indicator.waiting { animation:turn-indicator-waiting 1.6s ease-in-out infinite; }
 .turn-indicator.finished { background:#647482; box-shadow:none; }
 @keyframes turn-indicator-pulse { 50% { opacity:.35; box-shadow:0 0 0 5px #73c78c12; } }
 @keyframes turn-indicator-waiting { 50% { opacity:.45; } }
 .ludo-player-heading h3,.whot-player > strong { display:flex; align-items:center; gap:6px; }
-.golf-scorecard tbody th .turn-indicator { margin-right:6px; }
 .golf-layout { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(240px,1fr); gap:24px; align-items:start; }
 .golf-scorecard-wrap { min-width:0; }
 .golf-scorecard-wrap h3 { margin:0 0 16px; }
