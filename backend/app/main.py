@@ -271,10 +271,12 @@ RULEBOOK_DEFAULTS = {
         ),
     },
     "draughts": {
-        "title": "English Draughts",
+        "title": "AusPlay Draughts",
         "content": (
-            "Men move forward, kings move in both directions, captures are mandatory, "
-            "and a capturing piece must continue a possible multi-jump."
+            "Men move forward and may capture in either direction. Kings may slide any "
+            "distance along a clear diagonal and may land on any empty square beyond a "
+            "captured piece. Captures are mandatory, and a capturing piece must continue "
+            "a possible multi-jump."
         ),
     },
     "golf": {
@@ -1579,6 +1581,7 @@ def _solo_game_response(
         "level": solo_session.level,
         "game_id": solo_session.game_id,
         "status": solo_session.status,
+        "turn_started_at": state.get("turn_started_at") or solo_session.updated_at,
         "version": solo_session.version,
         "state": state,
         "players": players,
@@ -1746,6 +1749,9 @@ def play_solo_game_action(
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+    if new_state["status"] == "active":
+        new_state["turn_started_at"] = models.now().isoformat()
 
     new_version = solo_session.version + 1
     updated = db.execute(
@@ -3063,6 +3069,7 @@ async def play_chess_move(
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 
+    _stamp_turn_started_at(game.state, new_state, game.created_at)
     new_version = game.version + 1
     updated = db.execute(
         update(models.ChessGame)
@@ -3117,6 +3124,7 @@ async def submit_golf_score(
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 
+    _stamp_turn_started_at(game.state, new_state, game.created_at)
     new_version = game.version + 1
     updated = db.execute(
         update(models.GolfGame)
@@ -3174,6 +3182,7 @@ async def submit_polo_score(
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 
+    _stamp_turn_started_at(game.state, new_state, game.created_at)
     new_version = game.version + 1
     updated = db.execute(
         update(models.PoloGame)
@@ -3231,6 +3240,7 @@ async def submit_snooker_frame_score(
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 
+    _stamp_turn_started_at(game.state, new_state, game.created_at)
     new_version = game.version + 1
     updated = db.execute(
         update(models.SnookerGame)
@@ -3306,6 +3316,7 @@ async def play_draughts_move(
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 
+    _stamp_turn_started_at(game.state, new_state, game.created_at)
     new_version = game.version + 1
     updated = db.execute(
         update(models.DraughtsGame)
@@ -4237,6 +4248,23 @@ def _room_game_version(db: Session, room: models.PracticeRoom) -> int | None:
     return db.scalar(select(game_model.version).where(game_model.room_id == room.id))
 
 
+def _stamp_turn_started_at(
+    previous_state: dict[str, Any],
+    next_state: dict[str, Any],
+    game_created_at: datetime,
+) -> None:
+    if next_state.get("turn_user_id") != previous_state.get("turn_user_id"):
+        next_state["turn_started_at"] = models.now().isoformat()
+    else:
+        next_state["turn_started_at"] = (
+            previous_state.get("turn_started_at") or game_created_at.isoformat()
+        )
+
+
+def _turn_started_at(state: dict[str, Any], game_created_at: datetime) -> datetime | str:
+    return state.get("turn_started_at") or game_created_at
+
+
 def _game_response(
     game: models.DraughtsGame,
     user: models.User,
@@ -4258,6 +4286,7 @@ def _game_response(
         "room_id": game.room_id,
         "game_id": "draughts",
         "status": game.status,
+        "turn_started_at": _turn_started_at(state, game.created_at),
         "version": game.version,
         "state": state,
         "players": {"red": red_username, "black": black_username},
@@ -4308,6 +4337,7 @@ def _chess_game_response(
         "room_id": game.room_id,
         "game_id": "chess",
         "status": game.status,
+        "turn_started_at": _turn_started_at(state, game.created_at),
         "version": game.version,
         "state": state,
         "players": {"white": white_username, "black": black_username},
@@ -4353,6 +4383,7 @@ def _golf_game_response(
         "room_id": game.room_id,
         "game_id": "golf",
         "status": game.status,
+        "turn_started_at": _turn_started_at(state, game.created_at),
         "version": game.version,
         "state": state,
         "players": player_names,
@@ -4392,6 +4423,7 @@ def _polo_game_response(
         "room_id": game.room_id,
         "game_id": "polo",
         "status": game.status,
+        "turn_started_at": _turn_started_at(state, game.created_at),
         "version": game.version,
         "state": state,
         "players": player_names,
@@ -4435,6 +4467,7 @@ def _snooker_game_response(
         "room_id": game.room_id,
         "game_id": "snooker",
         "status": game.status,
+        "turn_started_at": _turn_started_at(state, game.created_at),
         "version": game.version,
         "state": state,
         "players": player_names,
@@ -4479,6 +4512,7 @@ def _save_ludo_action(
     event_type: str,
     payload: dict,
 ) -> dict:
+    _stamp_turn_started_at(game.state, new_state, game.created_at)
     new_version = game.version + 1
     updated = db.execute(
         update(models.LudoGame)
@@ -4526,6 +4560,7 @@ def _save_whot_action(
     event_type: str,
     payload: dict,
 ) -> dict:
+    _stamp_turn_started_at(game.state, new_state, game.created_at)
     new_version = game.version + 1
     updated = db.execute(
         update(models.WhotGame)
@@ -4627,6 +4662,7 @@ def _ludo_game_response(
         "room_id": game.room_id,
         "game_id": "ludo",
         "status": game.status,
+        "turn_started_at": _turn_started_at(state, game.created_at),
         "version": game.version,
         "state": public_state,
         "players": players,
@@ -4681,6 +4717,7 @@ def _whot_game_response(
         "room_id": game.room_id,
         "game_id": "whot",
         "status": game.status,
+        "turn_started_at": _turn_started_at(state, game.created_at),
         "version": game.version,
         "state": public_state,
         "players": player_names,

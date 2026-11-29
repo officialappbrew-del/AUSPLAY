@@ -126,10 +126,42 @@ def _moves_for_piece(
     if side is None:
         return [], []
 
-    directions = [-1, 1] if piece in (RED_KING, BLACK_KING) else [_forward_direction(side)]
     captures: list[dict[str, int | None]] = []
     steps: list[dict[str, int | None]] = []
-    for dy in directions:
+
+    if piece in (RED_KING, BLACK_KING):
+        for dy in (-1, 1):
+            for dx in (-1, 1):
+                target_x, target_y = x + dx, y + dy
+                captured: tuple[int, int] | None = None
+                while _inside(target_x, target_y):
+                    target = board[target_y][target_x]
+                    if captured is None:
+                        if target == EMPTY:
+                            steps.append(_move(x, y, target_x, target_y))
+                        elif _piece_side(target) == _opposite(side):
+                            captured = (target_x, target_y)
+                        else:
+                            break
+                    elif target != EMPTY:
+                        break
+                    else:
+                        captures.append(
+                            _move(
+                                x,
+                                y,
+                                target_x,
+                                target_y,
+                                captured[0],
+                                captured[1],
+                            )
+                        )
+                    target_x += dx
+                    target_y += dy
+        return captures, steps
+
+    forward = _forward_direction(side)
+    for dy in (-1, 1):
         for dx in (-1, 1):
             adjacent_x, adjacent_y = x + dx, y + dy
             target_x, target_y = x + dx * 2, y + dy * 2
@@ -141,7 +173,7 @@ def _moves_for_piece(
                 and board[target_y][target_x] == EMPTY
             ):
                 captures.append(_move(x, y, target_x, target_y, adjacent_x, adjacent_y))
-            elif board[adjacent_y][adjacent_x] == EMPTY:
+            elif dy == forward and board[adjacent_y][adjacent_x] == EMPTY:
                 steps.append(_move(x, y, adjacent_x, adjacent_y))
     return captures, steps
 

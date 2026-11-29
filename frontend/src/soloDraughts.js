@@ -157,12 +157,47 @@ function movesForPiece(board, x, y) {
   const piece = board[y][x];
   const side = pieceSide(piece);
   if (!side) return { captures: [], steps: [] };
-  const directions = piece === "R" || piece === "B"
-    ? [-1, 1]
-    : [side === "player" ? -1 : 1];
   const captures = [];
   const steps = [];
-  for (const dy of directions) {
+
+  if (piece === "R" || piece === "B") {
+    for (const dy of [-1, 1]) {
+      for (const dx of [-1, 1]) {
+        let targetX = x + dx;
+        let targetY = y + dy;
+        let captured = null;
+        while (inside(targetX, targetY)) {
+          const target = board[targetY][targetX];
+          if (captured === null) {
+            if (target === EMPTY) {
+              steps.push(makeMove(x, y, targetX, targetY));
+            } else if (pieceSide(target) === opposite(side)) {
+              captured = { x: targetX, y: targetY };
+            } else {
+              break;
+            }
+          } else if (target !== EMPTY) {
+            break;
+          } else {
+            captures.push(makeMove(
+              x,
+              y,
+              targetX,
+              targetY,
+              captured.x,
+              captured.y,
+            ));
+          }
+          targetX += dx;
+          targetY += dy;
+        }
+      }
+    }
+    return { captures, steps };
+  }
+
+  const forward = side === "player" ? -1 : 1;
+  for (const dy of [-1, 1]) {
     for (const dx of [-1, 1]) {
       const adjacentX = x + dx;
       const adjacentY = y + dy;
@@ -175,7 +210,7 @@ function movesForPiece(board, x, y) {
         && board[targetY][targetX] === EMPTY
       ) {
         captures.push(makeMove(x, y, targetX, targetY, adjacentX, adjacentY));
-      } else if (board[adjacentY][adjacentX] === EMPTY) {
+      } else if (dy === forward && board[adjacentY][adjacentX] === EMPTY) {
         steps.push(makeMove(x, y, adjacentX, adjacentY));
       }
     }

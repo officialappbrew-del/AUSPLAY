@@ -77,6 +77,49 @@ class DraughtsEngineTests(unittest.TestCase):
             ],
         )
 
+    def test_man_can_capture_backwards(self):
+        self.state["board"] = self.empty_board()
+        self.state["board"][4][3] = draughts.RED
+        self.state["board"][5][2] = draughts.BLACK
+        self.state["board"][0][7] = draughts.BLACK
+
+        moves = draughts.legal_moves(self.state, 1)
+
+        self.assertIn(
+            (3, 4, 1, 6),
+            [
+                (move["from_x"], move["from_y"], move["to_x"], move["to_y"])
+                for move in moves
+            ],
+        )
+
+    def test_king_can_slide_multiple_squares(self):
+        self.state["board"] = self.empty_board()
+        self.state["board"][4][3] = draughts.RED_KING
+        self.state["board"][7][7] = draughts.BLACK
+
+        moves = draughts.legal_moves(self.state, 1)
+
+        self.assertIn(
+            (3, 4, 7, 0),
+            [
+                (move["from_x"], move["from_y"], move["to_x"], move["to_y"])
+                for move in moves
+            ],
+        )
+
+    def test_king_can_land_on_any_empty_square_beyond_capture(self):
+        self.state["board"] = self.empty_board()
+        self.state["board"][5][2] = draughts.RED_KING
+        self.state["board"][3][4] = draughts.BLACK
+
+        moves = draughts.legal_moves(self.state, 1)
+
+        self.assertEqual(
+            {(move["to_x"], move["to_y"]) for move in moves},
+            {(5, 2), (6, 1), (7, 0)},
+        )
+
     def test_non_player_and_illegal_move_are_rejected(self):
         self.assertEqual(draughts.legal_moves(self.state, 3), [])
         with self.assertRaisesRegex(ValueError, "not legal"):

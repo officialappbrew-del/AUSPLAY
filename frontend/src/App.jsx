@@ -1418,6 +1418,55 @@ function TurnIndicator({ playerName, isTurn, gameActive = true }) {
   return <span className={`turn-indicator ${state}`} role="img" aria-label={label} title={label} />;
 }
 
+function GameTurnTimer({ game }) {
+  const [clock, setClock] = useState(Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const turnUserId = game.state.turn_user_id;
+  const startedAt = Date.parse(game.turn_started_at);
+  if (game.status !== "active" || turnUserId == null || !Number.isFinite(startedAt)) {
+    return null;
+  }
+
+  const players = [
+    ...(game.state.players || []),
+    ...(game.state.teams || []),
+  ];
+  const turnPlayer = players.find((player) => (
+    String(player.user_id) === String(turnUserId)
+  ));
+  const side = turnPlayer?.color
+    || turnPlayer?.side
+    || (game.state.red_player_id === turnUserId ? "red" : null)
+    || (game.state.black_player_id === turnUserId ? "black" : null)
+    || (game.state.white_player_id === turnUserId ? "white" : null);
+  const playerName = game.player_display_names?.[side]
+    || game.players?.[side]
+    || game.players?.[String(turnUserId)]
+    || turnPlayer?.username
+    || turnPlayer?.name
+    || "Current player";
+  const elapsedSeconds = Math.max(0, Math.floor((clock - startedAt) / 1000));
+  const hours = Math.floor(elapsedSeconds / 3600);
+  const minutes = Math.floor((elapsedSeconds % 3600) / 60);
+  const seconds = elapsedSeconds % 60;
+  const elapsed = hours
+    ? `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`
+    : `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+
+  return (
+    <p className="game-turn-timer">
+      <span>Turn time</span>
+      <strong>{playerName}</strong>
+      <time aria-label={`${elapsed} elapsed`}>{elapsed}</time>
+    </p>
+  );
+}
+
 function ConfirmDialog({ title, message, confirmLabel, onConfirm, onCancel }) {
   const dialogRef = useRef(null);
 
@@ -2739,7 +2788,24 @@ const WHOT_SUIT_NAMES = {
   star: "Star",
 };
 
-function WhotSuitSymbol({ suit }) {
+const WHOT_SUIT_COLORS = {
+  circle: "#d83a4e",
+  triangle: "#2671b8",
+  cross: "#17856d",
+  square: "#d3a51c",
+  star: "#8052b5",
+};
+
+const WHOT_ACTION_LABELS = {
+  1: "Hold on",
+  2: "Pick two",
+  5: "Pick three",
+  8: "Suspension",
+  14: "General market",
+  20: "Change suit",
+};
+
+function WhotSuitSymbol({ suit, style }) {
   let shape;
   switch (suit) {
     case "circle":
@@ -2772,6 +2838,7 @@ function WhotSuitSymbol({ suit }) {
       className={`whot-suit-symbol whot-suit-${suit}`}
       viewBox="0 0 48 48"
       aria-hidden="true"
+      style={style}
     >
       {shape}
     </svg>
@@ -2779,18 +2846,37 @@ function WhotSuitSymbol({ suit }) {
 }
 
 function WhotCardFace({ number, suit }) {
+  const caption = number === 20
+    ? "Whot!"
+    : WHOT_ACTION_LABELS[number] || WHOT_SUIT_NAMES[suit];
   return (
     <>
-      <strong>{number}</strong>
+      <span className="whot-card-corner whot-card-corner-top">
+        <b>{number}</b>
+        {suit && <WhotSuitSymbol suit={suit} />}
+      </span>
       {suit ? (
-        <WhotSuitSymbol suit={suit} />
+        <span className="whot-card-art">
+          <WhotSuitSymbol suit={suit} />
+        </span>
       ) : (
-        <span className="whot-wild-symbol" aria-hidden="true">
-          {Object.keys(WHOT_SUIT_NAMES).map((wildSuit) => (
-            <WhotSuitSymbol key={wildSuit} suit={wildSuit} />
-          ))}
+        <span className="whot-card-art">
+          <span className="whot-wild-symbol" aria-hidden="true">
+            {Object.keys(WHOT_SUIT_NAMES).map((wildSuit) => (
+              <WhotSuitSymbol
+                key={wildSuit}
+                suit={wildSuit}
+                style={{ color: WHOT_SUIT_COLORS[wildSuit] }}
+              />
+            ))}
+          </span>
         </span>
       )}
+      <strong className="whot-card-caption">{caption || "Whot!"}</strong>
+      <span className="whot-card-corner whot-card-corner-bottom">
+        <b>{number}</b>
+        {suit && <WhotSuitSymbol suit={suit} />}
+      </span>
     </>
   );
 }
@@ -2825,7 +2911,7 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
                 ? "Your turn"
                 : `Waiting for ${activePlayerName}`}
           </strong>
-          <span>Current suit: {state.current_suit}</span>
+          <span>Current suit: {WHOT_SUIT_NAMES[state.current_suit]}</span>
           <span>Cards to draw: {state.draw_pile_count}</span>
         </div>
         <div className="whot-discard">
@@ -2851,7 +2937,7 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
             Choose the next suit
             <select value={chosenSuit} onChange={(event) => setChosenSuit(event.target.value)}>
               {["circle", "triangle", "cross", "square", "star"].map((suit) => (
-                <option key={suit} value={suit}>{suit}</option>
+                <option key={suit} value={suit}>{WHOT_SUIT_NAMES[suit]}</option>
               ))}
             </select>
           </label>
@@ -2885,7 +2971,7 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
                       key={card.id}
                       disabled={!playable || actionPending}
                       onClick={() => onPlay(card.id, card.number === 20 ? chosenSuit : undefined)}
-                      aria-label={`${card.suit ? WHOT_SUIT_NAMES[card.suit] : "Whot"} ${card.number}`}
+                      aria-label={`${card.suit ? WHOT_SUIT_NAMES[card.suit] : "Whot"} ${card.number}${WHOT_ACTION_LABELS[card.number] ? `, ${WHOT_ACTION_LABELS[card.number]}` : ""}`}
                     >
                       <WhotCardFace number={card.number} suit={card.suit} />
                     </ActionButton>
@@ -2902,6 +2988,8 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
 
 function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
   const [game, setGame] = useState(createSoloDraughtsGame);
+  const [turnStartedAt, setTurnStartedAt] = useState(() => Date.now());
+  const lastTurn = useRef({ round: 0, turn: game.turn });
   const [selectedSquare, setSelectedSquare] = useState(null);
   const [boardRotated, setBoardRotated] = useState(false);
   const [thinking, setThinking] = useState(false);
@@ -2922,6 +3010,13 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
   const recordedRound = useRef(null);
   const legalMoves = legalSoloDraughtsMoves(game, "player");
   const boardRows = orientBoard180(game.board, boardRotated);
+
+  useEffect(() => {
+    if (lastTurn.current.round !== round || lastTurn.current.turn !== game.turn) {
+      lastTurn.current = { round, turn: game.turn };
+      setTurnStartedAt(Date.now());
+    }
+  }, [game.turn, round]);
 
   useEffect(() => {
     let stopped = false;
@@ -3081,6 +3176,12 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
       : game.turn === "player"
         ? "Your turn. Select a piece, then a highlighted destination."
         : "The system's turn.";
+  const soloTimerGame = {
+    status: game.status,
+    turn_started_at: new Date(turnStartedAt).toISOString(),
+    state: { turn_user_id: game.turn, players: [] },
+    players: { player: username, system: "Computer" },
+  };
 
   return (
     <section
@@ -3091,6 +3192,7 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
       <div className="game-toolbar">
         <div>
           <h2>{username} vs Computer</h2>
+          <GameTurnTimer game={soloTimerGame} />
         </div>
         <div className="room-actions">
           <ActionButton
@@ -3373,6 +3475,7 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
       <div className="game-toolbar">
         <div>
           <h2>{username} vs Computer</h2>
+          {game?.status === "active" && <GameTurnTimer game={game} />}
         </div>
         <div className="room-actions">
           <ActionButton
@@ -5242,6 +5345,7 @@ function HomeApp() {
                     ? "Reconnecting to live updates"
                     : "Connecting to live updates"}
               </p>
+              <GameTurnTimer game={activeGame} />
             </div>
             <div className="room-actions">
               <GameHelpButton
@@ -5417,8 +5521,9 @@ function HomeApp() {
 
       <footer>
         AusPlay by Aus Tech Limited · Adults 18+ only. This MVP offers free practice rooms only;
-        Chess uses standard server-validated rules. Draughts uses forward-moving men, short kings,
-        and mandatory captures. Golf is a self-reported nine-hole scorecard match. Ludo uses
+        Chess uses standard server-validated rules. Draughts men move forward and capture in either
+        direction; kings slide any distance diagonally, and captures are mandatory. Golf is a self-reported
+        nine-hole scorecard match. Ludo uses
         server-rolled dice, exact finishing rolls, and safe squares. Polo uses a self-reported
         four-chukka scorecard; Snooker uses self-reported frame scores. Whot uses a simple documented
         baseline ruleset. Real-money play, deposits, and prizes are not available.

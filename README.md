@@ -3,7 +3,7 @@
 React (Vite) frontend + FastAPI backend. The current MVP foundation includes account
 registration and login, an adult-age confirmation, a game catalogue, and a practice-room
 lobby where signed-in users can create rooms, join other players, and play server-validated
-Draughts (English checkers), Chess, Ludo, or Whot, and scorecard simulations for Golf,
+Draughts, Chess, Ludo, or Whot, and scorecard simulations for Golf,
 Polo, or Snooker. Each signed-in player can view a private profile with completed match
 history, per-game results, win rate, and solo Draughts progress. Signed-in users can also
 play all seven games against the computer. Chess, Ludo, Whot, Golf, Polo, and Snooker each
@@ -20,9 +20,10 @@ practice.
 
 For production deployment, follow [DEPLOYMENT.md](./DEPLOYMENT.md).
 
-The first game uses forward-moving men, short kings, mandatory captures, and continuation
-of multiple jumps with the same piece. Ludo supports 2-4 players, four tokens per player,
-six to leave base and earn another roll, safe squares, blockades, captures, and exact rolls
+The first game uses forward-moving men that may capture backwards, flying kings, mandatory
+captures, and continuation of multiple jumps with the same piece. Ludo supports 2-4 players,
+four tokens per player, six to leave base and earn another roll, safe squares, blockades,
+captures, and exact rolls
 to finish. Captures do not earn another roll and there is no three-sixes penalty. Ludo dice use
 a committed server seed and a client seed generated for each roll; the server seed is revealed
 after the match, and the UI can verify the commitment and recorded rolls. Each client seed is
