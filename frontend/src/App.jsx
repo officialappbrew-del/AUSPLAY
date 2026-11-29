@@ -38,6 +38,80 @@ const GAME_ARTWORK = {
   whot: "/game-art/whot.svg",
 };
 
+const RESUME_CONTEXT_PREFIX = "ausplay.resume.";
+const SOLO_DRAUGHTS_STATE_PREFIX = "ausplay.solo-draughts.";
+const RESUMABLE_SOLO_GAME_IDS = new Set([
+  "chess",
+  "draughts",
+  "golf",
+  "ludo",
+  "polo",
+  "snooker",
+  "whot",
+]);
+
+function resumeContextKey(username) {
+  return `${RESUME_CONTEXT_PREFIX}${username.toLowerCase()}`;
+}
+
+function saveResumeContext(username, context) {
+  window.sessionStorage.setItem(resumeContextKey(username), JSON.stringify(context));
+}
+
+function readResumeContext(username) {
+  const key = resumeContextKey(username);
+  const serialized = window.sessionStorage.getItem(key);
+  if (!serialized) return null;
+  try {
+    const context = JSON.parse(serialized);
+    if (context?.kind === "room" && Number.isSafeInteger(context.roomId) && context.roomId > 0) {
+      return context;
+    }
+    if (context?.kind === "solo" && RESUMABLE_SOLO_GAME_IDS.has(context.gameId)) {
+      return context;
+    }
+  } catch {
+    window.sessionStorage.removeItem(key);
+    return null;
+  }
+  window.sessionStorage.removeItem(key);
+  return null;
+}
+
+function clearResumeContext(username) {
+  if (username) window.sessionStorage.removeItem(resumeContextKey(username));
+}
+
+function soloDraughtsStateKey(username) {
+  return `${SOLO_DRAUGHTS_STATE_PREFIX}${username.toLowerCase()}`;
+}
+
+function readSoloDraughtsState(username) {
+  const key = soloDraughtsStateKey(username);
+  const serialized = window.sessionStorage.getItem(key);
+  if (!serialized) return null;
+  try {
+    const saved = JSON.parse(serialized);
+    const game = saved?.game;
+    if (
+      !Array.isArray(game?.board)
+      || game.board.length !== 8
+      || game.board.some((row) => !Array.isArray(row) || row.length !== 8)
+      || !["player", "system"].includes(game.turn)
+      || !["active", "finished"].includes(game.status)
+      || !Number.isInteger(saved.gameLevel)
+      || saved.gameLevel < 1
+    ) {
+      window.sessionStorage.removeItem(key);
+      return null;
+    }
+    return saved;
+  } catch {
+    window.sessionStorage.removeItem(key);
+    return null;
+  }
+}
+
 function ActionButton({ loading = false, disabled = false, onClick, children, ...props }) {
   const [clickPending, setClickPending] = useState(false);
   const pendingRef = useRef(false);
@@ -2996,14 +3070,21 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
 }
 
 function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
-  const [game, setGame] = useState(createSoloDraughtsGame);
-  const [turnStartedAt, setTurnStartedAt] = useState(() => Date.now());
+  const [savedSoloState] = useState(() => readSoloDraughtsState(username));
+  const [game, setGame] = useState(() => savedSoloState?.game || createSoloDraughtsGame());
+  const [turnStartedAt, setTurnStartedAt] = useState(
+    () => savedSoloState?.turnStartedAt || Date.now(),
+  );
   const lastTurn = useRef({ round: 0, turn: game.turn });
-  const [selectedSquare, setSelectedSquare] = useState(null);
-  const [boardRotated, setBoardRotated] = useState(false);
+  const [selectedSquare, setSelectedSquare] = useState(
+    () => savedSoloState?.selectedSquare || null,
+  );
+  const [boardRotated, setBoardRotated] = useState(
+    () => savedSoloState?.boardRotated || false,
+  );
   const [thinking, setThinking] = useState(false);
-  const [level, setLevel] = useState(1);
-  const [gameLevel, setGameLevel] = useState(1);
+  const [level, setLevel] = useState(() => savedSoloState?.level || savedSoloState?.gameLevel || 1);
+  const [gameLevel, setGameLevel] = useState(() => savedSoloState?.gameLevel || 1);
   const [highestLevel, setHighestLevel] = useState(1);
   const [progressLoaded, setProgressLoaded] = useState(false);
   const [progressLoading, setProgressLoading] = useState(true);
@@ -3030,6 +3111,17 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
   const boardRows = orientBoard180(game.board, boardRotated);
 
   useEffect(() => {
+    window.sessionStorage.setItem(soloDraughtsStateKey(username), JSON.stringify({
+      game,
+      turnStartedAt,
+      selectedSquare,
+      boardRotated,
+      level,
+      gameLevel,
+    }));
+  }, [game, turnStartedAt, selectedSquare, boardRotated, level, gameLevel, username]);
+
+  useEffect(() => {
     if (lastTurn.current.round !== round || lastTurn.current.turn !== game.turn) {
       lastTurn.current = { round, turn: game.turn };
       setTurnStartedAt(Date.now());
@@ -3044,8 +3136,12 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
       .then(({ highest_level: savedLevel }) => {
         if (stopped) return;
         setHighestLevel(savedLevel);
-        setLevel(savedLevel);
-        setGameLevel(savedLevel);
+        if (savedSoloState) {
+          setLevel(savedSoloState.level || savedSoloState.gameLevel);
+        } else {
+          setLevel(savedLevel);
+          setGameLevel(savedLevel);
+        }
         setProgressLoaded(true);
       })
       .catch((err) => {
@@ -4123,6 +4219,7 @@ function HomeApp() {
   const [startSoloAfterAuth, setStartSoloAfterAuth] = useState(false);
   const [startRoomsAfterAuth, setStartRoomsAfterAuth] = useState(false);
   const authRedirectTimer = useRef(null);
+  const restoredResumeUsername = useRef("");
   const [selectedSquare, setSelectedSquare] = useState(null);
   const [draughtsBoardRotated, setDraughtsBoardRotated] = useState(false);
   const [notice, setNotice] = useState("");
@@ -4169,6 +4266,40 @@ function HomeApp() {
     };
   }, []);
   useEffect(() => {
+    const username = session?.username;
+    const normalizedUsername = username?.toLowerCase();
+    if (!username || restoredResumeUsername.current === normalizedUsername) return undefined;
+    restoredResumeUsername.current = normalizedUsername;
+    const resumeContext = readResumeContext(username);
+    if (!resumeContext) return undefined;
+    if (resumeContext.kind === "solo") {
+      setSoloGameId(resumeContext.gameId);
+      setSoloGameOpen(true);
+      return undefined;
+    }
+
+    let stopped = false;
+    const isCurrentRoomContext = () => {
+      const currentContext = readResumeContext(username);
+      return currentContext?.kind === "room" && currentContext.roomId === resumeContext.roomId;
+    };
+    api.getPracticeGame(session.token, resumeContext.roomId)
+      .then((game) => {
+        if (!stopped && isCurrentRoomContext()) {
+          setActiveGame(game);
+          setSelectedSquare(null);
+        }
+      })
+      .catch((err) => {
+        if (!stopped && isCurrentRoomContext()) {
+          setNotice(`Could not resume your game: ${err.message}`);
+        }
+      });
+    return () => {
+      stopped = true;
+    };
+  }, [session?.token, session?.username]);
+  useEffect(() => {
     if (!session) return;
     if (authRedirectTimer.current !== null) {
       window.clearTimeout(authRedirectTimer.current);
@@ -4178,11 +4309,12 @@ function HomeApp() {
     if (startSoloAfterAuth) {
       setStartSoloAfterAuth(false);
       setSoloGameOpen(true);
+      saveResumeContext(session.username, { kind: "solo", gameId: soloGameId });
     } else if (startRoomsAfterAuth) {
       setStartRoomsAfterAuth(false);
       window.setTimeout(() => scrollToSection("practice-rooms"), 0);
     }
-  }, [session, startSoloAfterAuth, startRoomsAfterAuth]);
+  }, [session, startSoloAfterAuth, startRoomsAfterAuth, soloGameId]);
   useEffect(() => () => {
     if (authRedirectTimer.current !== null) {
       window.clearTimeout(authRedirectTimer.current);
@@ -4193,6 +4325,13 @@ function HomeApp() {
       document.getElementById("solo-practice")?.scrollIntoView({ behavior: "smooth" });
     }
   }, [soloGameOpen]);
+  useEffect(() => {
+    if (!activeGame) return undefined;
+    const timer = window.setTimeout(() => {
+      document.getElementById("active-game")?.scrollIntoView({ behavior: "smooth" });
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [activeGame?.room_id]);
   useEffect(() => {
     api.getRulebooks().then(setRulebooks).catch((err) => setNotice(err.message));
   }, []);
@@ -4408,6 +4547,7 @@ function HomeApp() {
         if (!startedRoom) return;
         const game = await api.getPracticeGame(session.token, startedRoom.id);
         if (!stopped) {
+          saveResumeContext(session.username, { kind: "room", roomId: startedRoom.id });
           setActiveGame(game);
           setSelectedSquare(null);
         }
@@ -4489,6 +4629,7 @@ function HomeApp() {
     setNotice("");
     try {
       const game = await api.getPracticeGame(session.token, room.id);
+      saveResumeContext(session.username, { kind: "room", roomId: room.id });
       setActiveGame(game);
       setSelectedSquare(null);
     } catch (err) {
@@ -4794,10 +4935,12 @@ function HomeApp() {
       requestAuthenticationForPlay("solo");
       return;
     }
+    saveResumeContext(session.username, { kind: "solo", gameId: selectedGameId });
     setSoloGameOpen(true);
   }
 
   function takeBreak() {
+    clearResumeContext(session?.username);
     setActiveGame(null);
     setSelectedSquare(null);
     setNextReminderSeconds(activeSeconds + 10 * 60);
@@ -4805,6 +4948,7 @@ function HomeApp() {
   }
 
   function quitSoloGame() {
+    clearResumeContext(session?.username);
     setSoloGameOpen(false);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -4820,6 +4964,7 @@ function HomeApp() {
     setProfileSummary(null);
     setProfileOpen(false);
     setNotice("");
+    clearResumeContext(session?.username);
     setActiveGame(null);
     setSoloGameOpen(false);
     setStartSoloAfterAuth(false);
@@ -5378,6 +5523,7 @@ function HomeApp() {
 
       {activeGame && (
         <section
+          id="active-game"
           className="game-section"
           aria-label={`${activeGameName} game`}
         >
@@ -5570,6 +5716,7 @@ function HomeApp() {
               onCancel={() => setConfirmQuitGame(false)}
               onConfirm={() => {
                 setConfirmQuitGame(false);
+                clearResumeContext(session?.username);
                 setActiveGame(null);
                 setSelectedSquare(null);
                 window.scrollTo({ top: 0, behavior: "smooth" });
