@@ -133,6 +133,93 @@ class PracticeRoomPrivacyTests(unittest.TestCase):
         self.assertEqual(result["players"], 2)
         self.assertEqual(error.exception.status_code, 409)
 
+    def test_host_can_update_room_stake_before_game_starts(self):
+        with self.session_factory() as db:
+            host = db.get(models.User, self.host_id)
+            room = main.create_practice_room(
+                main.PracticeRoomCreate(
+                    game_id="chess",
+                    name="Stake editable",
+                    max_players=2,
+                ),
+                host,
+                db,
+            )
+            with self.assertRaises(HTTPException) as insufficient_balance:
+                asyncio.run(
+                    main.update_practice_room_stake(
+                        room["id"],
+                        main.PracticeRoomStakeUpdate(stake_kobo=500),
+                        host,
+                        db,
+                    )
+                )
+            self.assertEqual(insufficient_balance.exception.status_code, 422)
+
+            db.add(
+                models.LedgerEntry(
+                    user_id=host.id,
+                    account="available",
+                    amount=1_000,
+                    ref="test:room-stake",
+                )
+            )
+            db.commit()
+            updated = asyncio.run(
+                main.update_practice_room_stake(
+                    room["id"],
+                    main.PracticeRoomStakeUpdate(stake_kobo=500),
+                    host,
+                    db,
+                )
+            )
+            stored_room = db.get(models.PracticeRoom, room["id"])
+            available_balance = main._wallet_balance(db, host.id)
+
+        self.assertEqual(updated["stake_kobo"], 500)
+        self.assertEqual(stored_room.stake_kobo, 500)
+        self.assertEqual(available_balance, 1_000)
+
+    def test_only_host_can_update_stake_and_not_after_game_starts(self):
+        with self.session_factory() as db:
+            host = db.get(models.User, self.host_id)
+            invited = db.get(models.User, self.invited_id)
+            outsider = db.get(models.User, self.outsider_id)
+            room = main.create_practice_room(
+                main.PracticeRoomCreate(
+                    game_id="chess",
+                    name="Host controls stake",
+                    max_players=2,
+                    is_public=True,
+                ),
+                host,
+                db,
+            )
+            with self.assertRaises(HTTPException) as not_host:
+                asyncio.run(
+                    main.update_practice_room_stake(
+                        room["id"],
+                        main.PracticeRoomStakeUpdate(stake_kobo=0),
+                        outsider,
+                        db,
+                    )
+                )
+            self.assertEqual(not_host.exception.status_code, 403)
+
+            result = asyncio.run(main.join_practice_room(room["id"], invited, db))
+            self.assertTrue(result["game_started"])
+            with self.assertRaises(HTTPException) as game_started:
+                asyncio.run(
+                    main.update_practice_room_stake(
+                        room["id"],
+                        main.PracticeRoomStakeUpdate(stake_kobo=0),
+                        host,
+                        db,
+                    )
+                )
+
+        self.assertEqual(game_started.exception.status_code, 409)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -170,6 +170,18 @@ class PlayerProfileTests(unittest.TestCase):
         self.assertEqual(private_profile["user"]["email"], "private@example.com")
         self.assertTrue(private_profile["user"]["email_verified"])
 
+    def test_player_preview_returns_only_public_identity_fields(self):
+        with self.session_factory() as db:
+            preview = main.player_profile_preview("PROFILE_PLAYER", db)
+            with self.assertRaises(HTTPException) as missing:
+                main.player_profile_preview("missing_player", db)
+
+        self.assertEqual(preview, {
+            "username": "profile_player",
+            "display_name": "Profile Player",
+        })
+        self.assertEqual(missing.exception.status_code, 404)
+
     def test_profile_auth_dependency_rejects_anonymous_and_resolves_token(self):
         with self.session_factory() as db:
             with self.assertRaises(HTTPException) as anonymous:

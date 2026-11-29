@@ -477,23 +477,76 @@ function mergeChatMessages(current, incoming) {
   return [...messagesById.values()].sort((first, second) => first.id - second.id);
 }
 
-function RoomInvitationForm({ token, roomId, onNotice }) {
+function RoomInvitationForm({ token, roomId }) {
   const [username, setUsername] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [playerPreview, setPlayerPreview] = useState(null);
+  const [lookupState, setLookupState] = useState("idle");
+  const [lookupError, setLookupError] = useState("");
+  const [feedback, setFeedback] = useState("");
+  const [feedbackIsError, setFeedbackIsError] = useState(false);
+  const normalizedUsername = username.trim();
+  const usernameIsValid = /^[A-Za-z0-9_]{3,32}$/.test(normalizedUsername);
+  const previewMatchesUsername = playerPreview?.username.toLowerCase()
+    === normalizedUsername.toLowerCase();
+
+  useEffect(() => {
+    let cancelled = false;
+    setPlayerPreview(null);
+    setLookupError("");
+    setLookupState(usernameIsValid ? "checking" : "idle");
+    if (!usernameIsValid) return () => { cancelled = true; };
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const preview = await api.getPlayerPreview(normalizedUsername);
+        if (!cancelled) {
+          setPlayerPreview(preview);
+          setLookupState("found");
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setPlayerPreview(null);
+          setLookupState(error.status === 404 ? "not-found" : "error");
+          setLookupError(error.message);
+        }
+      }
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [normalizedUsername, usernameIsValid]);
 
   async function invitePlayer(event) {
     event.preventDefault();
+    if (!previewMatchesUsername) return;
     setSubmitting(true);
+    setFeedback("");
     try {
-      const invitation = await api.invitePracticeRoomPlayer(token, roomId, username);
+      const invitation = await api.invitePracticeRoomPlayer(
+        token,
+        roomId,
+        playerPreview.username,
+      );
       setUsername("");
-      onNotice(`Invitation sent to @${invitation.username}.`);
+      setFeedback(`Invitation sent to @${invitation.username}.`);
+      setFeedbackIsError(false);
     } catch (error) {
-      onNotice(`Could not send invitation: ${error.message}`);
+      setFeedback(`Could not send invitation: ${error.message}`);
+      setFeedbackIsError(true);
     } finally {
       setSubmitting(false);
     }
   }
+
+  const displayName = playerPreview?.display_name || playerPreview?.username || "";
+  const avatarInitials = displayName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0].toUpperCase())
+    .join("");
 
   return (
     <form className="room-invite-form" onSubmit={invitePlayer}>
@@ -501,17 +554,52 @@ function RoomInvitationForm({ token, roomId, onNotice }) {
         Invite by username
         <input
           value={username}
-          onChange={(event) => setUsername(event.target.value)}
+          onChange={(event) => {
+            setUsername(event.target.value);
+            setFeedback("");
+          }}
           minLength={3}
           maxLength={32}
+          pattern="[A-Za-z0-9_]+"
+          title="Use 3-32 letters, numbers, or underscores."
           autoComplete="off"
           placeholder="Enter their username"
           required
         />
       </label>
-      <ActionButton className="btn room-join" type="submit" loading={submitting}>
+      {lookupState === "checking" && (
+        <p className="room-invite-lookup" role="status">Checking username...</p>
+      )}
+      {lookupState === "not-found" && (
+        <p className="room-invite-lookup" role="status">No player found with that username.</p>
+      )}
+      {lookupState === "error" && (
+        <p className="room-invite-lookup error" role="alert">
+          Could not check this username: {lookupError}
+        </p>
+      )}
+      {previewMatchesUsername && (
+        <div className="room-invite-preview" role="status">
+          <span className="avatar" aria-hidden="true">{avatarInitials || "A"}</span>
+          <span>
+            <strong>{displayName}</strong>
+            <small>@{playerPreview.username}</small>
+          </span>
+        </div>
+      )}
+      <ActionButton
+        className="btn room-join"
+        type="submit"
+        loading={submitting}
+        disabled={!previewMatchesUsername}
+      >
         Send invite
       </ActionButton>
+      {feedback && (
+        <p className={feedbackIsError ? "room-invite-feedback error" : "room-invite-feedback"} role={feedbackIsError ? "alert" : "status"}>
+          {feedback}
+        </p>
+      )}
     </form>
   );
 }
@@ -2288,7 +2376,6 @@ function VirtualGamesWorkspace({ session, games, onLogin }) {
               <span>Balance</span>
               <strong>{formatNaira(wallet?.available_kobo)}</strong>
             </div>
-            <p>Stakes are deducted from your balance, and winnings are credited when results settle. Player names are fictional aliases. Practice picks have no cash stake or payout; only recorded matches accept NGN stakes.</p>
             <ActionButton className="btn" onClick={() => setFundingOpen((open) => !open)}>
               Fund wallet
             </ActionButton>
@@ -4668,10 +4755,13 @@ function HomeApp() {
   const [notice, setNotice] = useState("");
   const [roomName, setRoomName] = useState("");
   const [gameId, setGameId] = useState("draughts");
+  const [waitingRoomId, setWaitingRoomId] = useState(null);
   const [selectedGameFilter, setSelectedGameFilter] = useState(null);
   const [showSelectedGameOptions, setShowSelectedGameOptions] = useState(false);
   const [maxPlayers, setMaxPlayers] = useState(2);
   const [roomStake, setRoomStake] = useState("0");
+  const [roomStakeEdits, setRoomStakeEdits] = useState({});
+  const [savingRoomStake, setSavingRoomStake] = useState(null);
   const [roomIsPublic, setRoomIsPublic] = useState(false);
   const [busyRoom, setBusyRoom] = useState(null);
   const [roomInvitations, setRoomInvitations] = useState([]);
@@ -4685,6 +4775,8 @@ function HomeApp() {
   const invitationRequestId = useRef(0);
   const profileRequestId = useRef(0);
   const loadedResults = useRef("");
+  const waitingRoom = rooms.find((room) => room.id === waitingRoomId) || null;
+  const roomFocus = Boolean(session && waitingRoom && !activeGame && !soloGameOpen);
   const waitingRoomKey = session && !activeGame
     ? rooms
       .filter((room) => room.viewer_is_seated && room.game_status === "not_started")
@@ -4797,6 +4889,9 @@ function HomeApp() {
   useEffect(() => {
     reloadRooms().catch(() => {});
   }, [session?.token]);
+  useEffect(() => {
+    if (roomFocus) window.scrollTo({ top: 0, behavior: "smooth" });
+  }, [roomFocus]);
   useEffect(() => {
     if (!session) {
       invitationRequestId.current += 1;
@@ -5178,6 +5273,15 @@ function HomeApp() {
     }
   }
 
+  function enterWaitingRoom(roomId) {
+    setWaitingRoomId(roomId);
+  }
+
+  function closeWaitingRoom() {
+    setWaitingRoomId(null);
+    window.setTimeout(() => scrollToSection("practice-rooms"), 0);
+  }
+
   async function createRoom(e) {
     e.preventDefault();
     setNotice("");
@@ -5203,10 +5307,7 @@ function HomeApp() {
       setRoomGameFilter(gameId);
       setSelectedGameFilter(gameId);
       await reloadRooms();
-      window.setTimeout(() => {
-        document.getElementById(`practice-room-${room.id}`)
-          ?.scrollIntoView({ behavior: "smooth", block: "center" });
-      }, 0);
+      enterWaitingRoom(room.id);
       setNotice(
         `Practice room "${room.name}" created. You are in the waiting room; invite players or keep it open while they join.`,
       );
@@ -5214,6 +5315,51 @@ function HomeApp() {
       setNotice(err.message);
     } finally {
       setCreatingRoom(false);
+    }
+  }
+
+  async function saveRoomStake(e, room) {
+    e.preventDefault();
+    const stakeInput = roomStakeEdits[room.id] ?? (room.stake_kobo / 100).toFixed(2);
+    const stakeKobo = nairaToKobo(stakeInput);
+    if (
+      !stakeInput.trim()
+      || !Number.isInteger(stakeKobo)
+      || stakeKobo < 0
+      || stakeKobo > 50_000_000
+      || (stakeKobo > 0 && stakeKobo < 100)
+    ) {
+      setNotice("Enter 0 for a free room or a stake of at least NGN 1.00 per player, up to NGN 500,000.");
+      return;
+    }
+
+    setSavingRoomStake(room.id);
+    setNotice("");
+    try {
+      const updatedRoom = await api.updatePracticeRoomStake(
+        session.token,
+        room.id,
+        stakeKobo,
+      );
+      setRooms((currentRooms) => currentRooms.map((currentRoom) => (
+        currentRoom.id === room.id
+          ? { ...currentRoom, stake_kobo: updatedRoom.stake_kobo }
+          : currentRoom
+      )));
+      setRoomStakeEdits((currentEdits) => ({
+        ...currentEdits,
+        [room.id]: (updatedRoom.stake_kobo / 100).toFixed(2),
+      }));
+      try {
+        await reloadRooms();
+        setNotice(`Room stake updated to ${formatNaira(updatedRoom.stake_kobo)} per player.`);
+      } catch (error) {
+        setNotice(`Stake updated, but the room list could not be refreshed: ${error.message}`);
+      }
+    } catch (error) {
+      setNotice(error.message);
+    } finally {
+      setSavingRoomStake(null);
     }
   }
 
@@ -5232,6 +5378,7 @@ function HomeApp() {
       if (result.game_started) {
         await openGame(room);
       } else {
+        enterWaitingRoom(room.id);
         setNotice(`You joined "${room.name}" (${result.players}/${result.max_players} players).`);
       }
     } catch (err) {
@@ -5256,13 +5403,10 @@ function HomeApp() {
       if (result.game_started) {
         await openGame({ id: invitation.room_id, name: invitation.room_name });
       } else {
+        enterWaitingRoom(invitation.room_id);
         setNotice(
           `You joined "${invitation.room_name}" (${result.players}/${result.max_players}). Waiting for players.`,
         );
-        window.setTimeout(() => {
-          document.getElementById(`practice-room-${invitation.room_id}`)
-            ?.scrollIntoView({ behavior: "smooth", block: "center" });
-        }, 0);
       }
     } catch (error) {
       setNotice(`Could not join the invited room: ${error.message}`);
@@ -5576,7 +5720,7 @@ function HomeApp() {
     .join("");
 
   return (
-    <div id="home" className={`page${showSelectedGameOptions && selectedGame ? " has-mobile-game-options" : ""}${activeGame || soloGameOpen ? " game-focus" : ""}`}>
+    <div id="home" className={`page${showSelectedGameOptions && selectedGame ? " has-mobile-game-options" : ""}${activeGame || soloGameOpen ? " game-focus" : ""}${roomFocus ? " room-focus" : ""}`}>
       <ControllerNavigation />
       <nav className="site-nav">
         <span className="logo">Aus<b>Play</b></span>
@@ -6018,6 +6162,7 @@ function HomeApp() {
               <input
                 type="number"
                 min="0"
+                max="500000"
                 step="0.01"
                 value={roomStake}
                 onChange={(event) => setRoomStake(event.target.value)}
@@ -6121,6 +6266,40 @@ function HomeApp() {
                       Stake: {formatNaira(room.stake_kobo)} per player
                     </p>
                   )}
+                  {session && room.viewer_is_host && room.game_status === "not_started" && (
+                    <form
+                      className="room-stake-editor"
+                      onSubmit={(event) => saveRoomStake(event, room)}
+                    >
+                      <label htmlFor={`room-stake-${room.id}`}>
+                        Stake per player (NGN; 0 for free)
+                        <input
+                          id={`room-stake-${room.id}`}
+                          type="number"
+                          min="0"
+                          max="500000"
+                          step="0.01"
+                          required
+                          value={roomStakeEdits[room.id] ?? (room.stake_kobo / 100).toFixed(2)}
+                          onChange={(event) => setRoomStakeEdits((currentEdits) => ({
+                            ...currentEdits,
+                            [room.id]: event.target.value,
+                          }))}
+                        />
+                      </label>
+                      <ActionButton
+                        className="btn"
+                        type="submit"
+                        loading={savingRoomStake === room.id}
+                        disabled={savingRoomStake !== null && savingRoomStake !== room.id}
+                      >
+                        Save stake
+                      </ActionButton>
+                      <p className="section-note">
+                        Changes apply to all players when the game starts.
+                      </p>
+                    </form>
+                  )}
                   {rulebooks[room.game_id] && (
                     <details className="room-rules">
                       <summary>{rulebooks[room.game_id].title}</summary>
@@ -6144,24 +6323,21 @@ function HomeApp() {
                     </ActionButton>
                   )}
                   {session && room.viewer_is_seated && room.game_status === "not_started" && (
-                    <p className="room-unavailable">
-                      {room.viewer_is_host
-                        ? room.players === 1
-                          ? "Your room is ready. No one else has joined yet; invite a player or keep this page open."
-                          : `${room.players} players have joined. Waiting for the next player.`
-                        : "You’re in. Waiting for more players."}
-                    </p>
-                  )}
-                  {session && room.viewer_is_host && room.game_status === "not_started" && (
-                    room.players < room.max_players
-                      ? (
-                        <RoomInvitationForm
-                          token={session.token}
-                          roomId={room.id}
-                          onNotice={setNotice}
-                        />
-                      )
-                      : <p className="room-unavailable">The room is full; the game is starting.</p>
+                    <>
+                      <p className="room-unavailable">
+                        {room.viewer_is_host
+                          ? room.players === 1
+                            ? "Your room is ready. No one else has joined yet."
+                            : `${room.players} players have joined. Waiting for the game to start.`
+                          : "You’re in. Waiting for the game to start."}
+                      </p>
+                      <ActionButton
+                        className="btn room-join"
+                        onClick={() => enterWaitingRoom(room.id)}
+                      >
+                        Enter waiting room
+                      </ActionButton>
+                    </>
                   )}
                   {!session && availability === "waiting" && (
                     <p className="room-unavailable">Log in to join this room.</p>
@@ -6208,6 +6384,75 @@ function HomeApp() {
           </p>
         ) : null}
       </section>
+
+      {session && waitingRoom && (
+        <section className="room-lobby-section" aria-label="Practice room waiting room">
+          <div className="room-lobby-header">
+            <div>
+              <p className="eyebrow">PRACTICE ROOM</p>
+              <h1>{waitingRoom.name}</h1>
+              <p>
+                {games.find((game) => game.id === waitingRoom.game_id)?.name || waitingRoom.game_id}
+                {" · Hosted by "}{waitingRoom.host}
+              </p>
+            </div>
+            <ActionButton className="link" onClick={closeWaitingRoom}>
+              Back to practice rooms
+            </ActionButton>
+          </div>
+          <div className="card room-lobby-card">
+            <div className="room-lobby-status-heading">
+              <h2>{waitingRoom.game_status === "not_started" ? "Waiting for players" : "Game ready"}</h2>
+              <span>
+                {waitingRoom.players} of {waitingRoom.max_players} players
+              </span>
+            </div>
+            <div className="room-lobby-details">
+              <span>{waitingRoom.is_public ? "Public room" : "Private room"}</span>
+              <span>
+                Stake: {waitingRoom.stake_kobo > 0
+                  ? `${formatNaira(waitingRoom.stake_kobo)} per player`
+                  : "Free"}
+              </span>
+            </div>
+            {waitingRoom.game_status === "not_started" ? (
+              <>
+                <p className="room-lobby-waiting" role="status">
+                  {waitingRoom.players < waitingRoom.max_players
+                    ? "This room is open. Keep this view open while players join."
+                    : "The room is full. The game will start shortly."}
+                </p>
+                {waitingRoom.viewer_is_host ? (
+                  <RoomInvitationForm
+                    key={waitingRoom.id}
+                    token={session.token}
+                    roomId={waitingRoom.id}
+                  />
+                ) : (
+                  <p className="room-lobby-waiting">
+                    The host will start the game when the next player joins.
+                  </p>
+                )}
+              </>
+            ) : (
+              <>
+                <p className="room-lobby-waiting" role="status">
+                  {waitingRoom.game_status === "active"
+                    ? "The game has started. You can enter the board now."
+                    : "This game is complete. Open it to view the result."}
+                </p>
+                <ActionButton
+                  className="btn room-join"
+                  onClick={() => openGame(waitingRoom)}
+                  loading={gameActionPending}
+                >
+                  {waitingRoom.game_status === "active" ? "Open game" : "View result"}
+                </ActionButton>
+              </>
+            )}
+          </div>
+        </section>
+      )}
 
       {activeGame && (
         <section

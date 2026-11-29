@@ -212,6 +212,10 @@ class PracticeRoomCreate(BaseModel):
     is_public: bool = False
 
 
+class PracticeRoomStakeUpdate(BaseModel):
+    stake_kobo: int = Field(ge=0, le=50_000_000)
+
+
 class PracticeRoomInvitationCreate(BaseModel):
     username: str = Field(min_length=3, max_length=32)
 
@@ -964,6 +968,21 @@ def public_player_profile(username: str, db: Session = Depends(get_db)):
     if user is None:
         raise HTTPException(404, "Player profile not found")
     return _build_player_profile(user, db)
+
+
+@app.get("/players/{username}/preview")
+def player_profile_preview(username: str, db: Session = Depends(get_db)):
+    player = db.execute(
+        select(models.User.username, models.User.display_name).where(
+            models.User.username == username.lower()
+        )
+    ).one_or_none()
+    if player is None:
+        raise HTTPException(404, "Player profile not found")
+    return {
+        "username": player.username,
+        "display_name": player.display_name or player.username,
+    }
 
 
 @app.get("/rules")
@@ -2302,13 +2321,51 @@ def create_practice_room(
     }
 
 
+@app.patch("/rooms/{room_id}/stake")
+async def update_practice_room_stake(
+    room_id: int,
+    body: PracticeRoomStakeUpdate,
+    user: models.User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    room = db.scalar(
+        select(models.PracticeRoom)
+        .where(models.PracticeRoom.id == room_id)
+        .with_for_update()
+    )
+    if room is None:
+        raise HTTPException(404, "Practice room not found")
+    if room.host_user_id != user.id:
+        raise HTTPException(403, "Only the room host can change its stake")
+
+    game_model = HISTORICAL_GAME_MODELS[room.game_id]
+    game_status = db.scalar(
+        select(game_model.status).where(game_model.room_id == room.id)
+    )
+    if game_status is not None:
+        raise HTTPException(409, "The room stake cannot be changed after the game starts")
+    if 0 < body.stake_kobo < 100:
+        raise HTTPException(422, "A room stake must be at least NGN 1.00 per player")
+    if body.stake_kobo and _wallet_balance(db, user.id) < body.stake_kobo:
+        raise HTTPException(422, "Your available NGN balance is too low to cover this room stake")
+
+    room.stake_kobo = body.stake_kobo
+    db.commit()
+    await room_updates.publish(room.id, 0)
+    return {"room_id": room.id, "stake_kobo": room.stake_kobo}
+
+
 def _join_room_for_user(
     room_id: int,
     user: models.User,
     db: Session,
     invitation: models.PracticeRoomInvitation | None = None,
 ) -> dict:
-    room = db.get(models.PracticeRoom, room_id)
+    room = db.scalar(
+        select(models.PracticeRoom)
+        .where(models.PracticeRoom.id == room_id)
+        .with_for_update()
+    )
     if not room:
         raise HTTPException(404, "Practice room not found")
 

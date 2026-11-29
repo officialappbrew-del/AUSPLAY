@@ -69,6 +69,8 @@ export const getMe = (token) => request("/me", {}, token);
 export const getPlayerProfile = (token) => request("/me/profile", {}, token);
 export const getPublicPlayerProfile = (username) =>
   request(`/players/${encodeURIComponent(username)}/profile`);
+export const getPlayerPreview = (username) =>
+  request(`/players/${encodeURIComponent(username)}/preview`);
 export const updatePlayerProfile = (token, displayName, email) =>
   request("/me/profile", {
     method: "PUT",
@@ -103,6 +105,11 @@ export const saveResponsiblePlaySettings = (token, breakReminderMinutes) =>
 export const getRooms = (token) => request("/rooms", {}, token);
 export const createPracticeRoom = (token, room) =>
   request("/rooms", { method: "POST", body: JSON.stringify(room) }, token);
+export const updatePracticeRoomStake = (token, roomId, stakeKobo) =>
+  request(`/rooms/${roomId}/stake`, {
+    method: "PATCH",
+    body: JSON.stringify({ stake_kobo: stakeKobo }),
+  }, token);
 export const invitePracticeRoomPlayer = (token, roomId, username) =>
   request(`/rooms/${roomId}/invitations`, {
     method: "POST",
