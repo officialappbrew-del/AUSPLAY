@@ -65,6 +65,9 @@ class PracticeRoom(Base):
     name: Mapped[str] = mapped_column(String(40))
     host_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     max_players: Mapped[int] = mapped_column(Integer)
+    is_public: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false"
+    )
     stake_kobo: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
@@ -80,6 +83,22 @@ class PracticeRoomSeat(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     seat_number: Mapped[int] = mapped_column(Integer)
     joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class PracticeRoomInvitation(Base):
+    __tablename__ = "practice_room_invitations"
+    __table_args__ = (UniqueConstraint("room_id", "invited_user_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    room_id: Mapped[int] = mapped_column(ForeignKey("practice_rooms.id"), index=True)
+    invited_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    invited_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    status: Mapped[str] = mapped_column(
+        String(16), default="pending", server_default="pending"
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    responded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class RoomPredictionConsent(Base):

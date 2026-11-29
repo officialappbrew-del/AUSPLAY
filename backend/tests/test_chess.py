@@ -92,7 +92,9 @@ class ChessRoomTests(unittest.TestCase):
             white = db.get(models.User, self.white_id)
             black = db.get(models.User, self.black_id)
             room = main.create_practice_room(
-                main.PracticeRoomCreate(game_id="chess", name="Chess room", max_players=2),
+                main.PracticeRoomCreate(
+                    game_id="chess", name="Chess room", max_players=2, is_public=True
+                ),
                 white,
                 db,
             )

@@ -103,8 +103,18 @@ export const saveResponsiblePlaySettings = (token, breakReminderMinutes) =>
 export const getRooms = (token) => request("/rooms", {}, token);
 export const createPracticeRoom = (token, room) =>
   request("/rooms", { method: "POST", body: JSON.stringify(room) }, token);
+export const invitePracticeRoomPlayer = (token, roomId, username) =>
+  request(`/rooms/${roomId}/invitations`, {
+    method: "POST",
+    body: JSON.stringify({ username }),
+  }, token);
 export const joinPracticeRoom = (token, roomId) =>
   request(`/rooms/${roomId}/join`, { method: "POST" }, token);
+export const getRoomInvitations = (token) => request("/room-invitations", {}, token);
+export const acceptRoomInvitation = (token, invitationId) =>
+  request(`/room-invitations/${invitationId}/accept`, { method: "POST" }, token);
+export const declineRoomInvitation = (token, invitationId) =>
+  request(`/room-invitations/${invitationId}/decline`, { method: "POST" }, token);
 export const getVirtualGames = (token) => request("/virtual-games", {}, token);
 export const placeVirtualBet = (token, roundId, bet) =>
   request(`/virtual-games/rounds/${roundId}/bets`, {

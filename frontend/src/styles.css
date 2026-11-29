@@ -168,7 +168,22 @@ section { padding-bottom:76px; scroll-margin-top:94px; }
 .room-form { display:grid; grid-template-columns:minmax(180px,2fr) minmax(150px,1.2fr) minmax(120px,1fr) minmax(150px,1fr) auto; align-items:end; gap:16px; margin-bottom:32px; }
 .room-form h3 { grid-column:1/-1; margin:0; }
 .room-form .section-note { grid-column:1/-1; margin:0; }
+.room-public-toggle { display:flex; align-items:center; gap:10px; }
+.room-public-toggle input { width:18px; min-width:18px; height:18px; accent-color:var(--accent); }
+.room-invitations { display:grid; gap:12px; margin:0 0 24px; }
+.room-invitations-heading,.room-invitation-card,.room-invitation-actions { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.room-invitations-heading h3 { margin:0; }
+.room-invitation-count { color:var(--accent); font-size:12px; font-weight:700; }
+.room-invitation-card { padding:16px; border:1px solid var(--border); border-radius:12px; background:var(--surface); }
+.room-invitation-card > div:first-child { min-width:0; }
+.room-invitation-card p { margin-top:5px; color:var(--muted); font-size:13px; }
+.room-invitation-actions { flex:0 0 auto; }
+.room-invite-form { display:grid; gap:10px; margin-top:14px; padding-top:14px; border-top:1px solid var(--border); }
+.room-invite-form label { display:grid; gap:6px; font-size:13px; font-weight:600; }
+.room-invite-form input { width:100%; min-width:0; }
+.room-invite-form .room-join { margin-top:0; }
 .room-form input,.room-form select,.workflow-card label input,.wallet-withdrawal-form input,.wallet-withdrawal-form select { width:100%; min-width:0; }
+.room-form .room-public-toggle input { flex:0 0 18px; width:18px; min-width:18px; }
 select { min-height:44px; border-radius:8px; border:1px solid var(--border); background:var(--bg); color:var(--text); padding:0 12px; font-size:16px; }
 .room-card { display:flex; min-width:0; flex-direction:column; padding:22px; }
 .room-card-heading { display:flex; align-items:start; justify-content:space-between; gap:12px; margin-bottom:16px; }
@@ -533,6 +548,8 @@ footer { border-top:1px solid var(--border); padding:32px 0 48px; color:var(--mu
   .profile-match-result { align-items:flex-start; text-align:left; }
   .room-heading-actions { justify-content:flex-start; flex-wrap:wrap; gap:6px; margin-top:10px; }
   .room-heading-actions .section-note { flex-basis:100%; margin-top:0; }
+  .room-invitation-card { align-items:stretch; flex-direction:column; }
+  .room-invitation-actions { justify-content:flex-start; }
   .room-actions { display:flex; flex-wrap:wrap; }
   .solo-game-section .game-toolbar .room-actions { flex-wrap:nowrap; gap:4px; }
   .room-actions .link { padding-left:0; }

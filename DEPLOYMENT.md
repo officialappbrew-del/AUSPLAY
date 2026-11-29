@@ -287,12 +287,16 @@ environment settings and never commit them.
    Render logs, then verify `VITE_API_URL`, `DATABASE_URL`, and `CORS_ORIGINS`.
 3. Open **Profile** and confirm the account shows its completed-match totals and private
    history. After playing a completed match, confirm the result and opponent appear.
-4. Create and join a practice room with two accounts. Confirm the game updates and room
-   chat work in both browser sessions. For Chess, verify turns alternate and illegal moves
-   are rejected. For Golf, verify each player enters a score in turn and the match ends
-   after nine holes. For Polo, verify team scores are entered in turn and the match ends
-   after four chukkas. For Snooker, verify frame scores alternate and the first player to
-   two frame wins finishes the match.
+4. Create a practice room with two accounts. Confirm it is private by default and absent
+   from the other account's room list. Invite that account by username; confirm its
+   invitation appears, it can join, and the host sees the waiting-room player count update.
+   Confirm the player can close the game view and return to the same room. Also create an
+   explicitly public room and confirm other accounts can find it. Confirm room chat works
+   in both browser sessions. For Chess, verify turns alternate and illegal moves are
+   rejected. For Golf, verify each player enters a score in turn and the match ends after
+   nine holes. For Polo, verify team scores are entered in turn and the match ends after
+   four chukkas. For Snooker, verify frame scores alternate and the first player to two
+   frame wins finishes the match.
 5. Sign in and start solo Chess, Ludo, Whot, Golf, Polo, and Snooker. Confirm each computer
    takes its turn or submits a scorecard, that a win unlocks the next level for that game
    only, and that the current solo game survives a page refresh. Try each difficulty and

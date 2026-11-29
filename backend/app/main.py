@@ -29,7 +29,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import httpx
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, case, delete, event, func, insert, literal, select, tuple_, union_all, update
+from sqlalchemy import and_, case, delete, event, func, insert, literal, or_, select, tuple_, union_all, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, aliased
 
@@ -209,6 +209,11 @@ class PracticeRoomCreate(BaseModel):
     name: str
     max_players: int
     stake_kobo: int = Field(default=0, ge=0, le=50_000_000)
+    is_public: bool = False
+
+
+class PracticeRoomInvitationCreate(BaseModel):
+    username: str = Field(min_length=3, max_length=32)
 
 
 class VirtualBetSubmission(BaseModel):
@@ -1933,6 +1938,19 @@ def practice_rooms(
         .outerjoin(models.SnookerGame, models.SnookerGame.room_id == models.PracticeRoom.id)
         .outerjoin(models.LudoGame, models.LudoGame.room_id == models.PracticeRoom.id)
         .outerjoin(models.WhotGame, models.WhotGame.room_id == models.PracticeRoom.id)
+        .where(
+            or_(
+                models.PracticeRoom.is_public.is_(True),
+                models.PracticeRoom.host_user_id == viewer_id,
+                select(models.PracticeRoomSeat.id)
+                .where(
+                    models.PracticeRoomSeat.room_id == models.PracticeRoom.id,
+                    models.PracticeRoomSeat.user_id == viewer_id,
+                )
+                .correlate(models.PracticeRoom)
+                .exists(),
+            )
+        )
         .group_by(
             models.PracticeRoom.id,
             models.User.username,
@@ -1958,6 +1976,8 @@ def practice_rooms(
             "status": "full" if player_count >= room.max_players else "open",
             "game_status": game_status or "not_started",
             "viewer_is_seated": bool(viewer_is_seated),
+            "viewer_is_host": room.host_user_id == viewer_id,
+            "is_public": room.is_public,
             "stake_kobo": room.stake_kobo,
         }
         for room, host_username, player_count, game_status, viewer_is_seated in rows
@@ -2260,6 +2280,7 @@ def create_practice_room(
         name=body.name.strip(),
         host_user_id=user.id,
         max_players=body.max_players,
+        is_public=body.is_public,
         stake_kobo=body.stake_kobo,
     )
     db.add(room)
@@ -2276,19 +2297,41 @@ def create_practice_room(
         "id": room.id,
         "name": room.name,
         "game_id": room.game_id,
+        "is_public": room.is_public,
         "stake_kobo": room.stake_kobo,
     }
 
 
-@app.post("/rooms/{room_id}/join")
-async def join_practice_room(
+def _join_room_for_user(
     room_id: int,
-    user: models.User = Depends(current_user),
-    db: Session = Depends(get_db),
-):
+    user: models.User,
+    db: Session,
+    invitation: models.PracticeRoomInvitation | None = None,
+) -> dict:
     room = db.get(models.PracticeRoom, room_id)
     if not room:
         raise HTTPException(404, "Practice room not found")
+
+    if invitation is not None and (
+        invitation.room_id != room.id
+        or invitation.invited_user_id != user.id
+        or invitation.status != "pending"
+    ):
+        raise HTTPException(404, "Room invitation not found")
+
+    pending_invitation = invitation or db.scalar(
+        select(models.PracticeRoomInvitation).where(
+            models.PracticeRoomInvitation.room_id == room.id,
+            models.PracticeRoomInvitation.invited_user_id == user.id,
+            models.PracticeRoomInvitation.status == "pending",
+        )
+    )
+    if (
+        room.host_user_id != user.id
+        and not room.is_public
+        and pending_invitation is None
+    ):
+        raise HTTPException(403, "You need an invitation to join this private room")
 
     existing_seat = db.scalar(
         select(models.PracticeRoomSeat).where(
@@ -2299,6 +2342,13 @@ async def join_practice_room(
     if existing_seat:
         raise HTTPException(409, "You are already in this room")
 
+    game_model = HISTORICAL_GAME_MODELS[room.game_id]
+    game_status = db.scalar(
+        select(game_model.status).where(game_model.room_id == room.id)
+    )
+    if game_status is not None:
+        raise HTTPException(409, "This practice game has already started")
+
     player_count = db.scalar(
         select(func.count(models.PracticeRoomSeat.id)).where(
             models.PracticeRoomSeat.room_id == room.id
@@ -2307,6 +2357,9 @@ async def join_practice_room(
     if player_count >= room.max_players:
         raise HTTPException(409, "This practice room is full")
 
+    if pending_invitation is not None:
+        pending_invitation.status = "accepted"
+        pending_invitation.responded_at = models.now()
     db.add(
         models.PracticeRoomSeat(
             room_id=room.id,
@@ -2316,16 +2369,19 @@ async def join_practice_room(
     )
     db.flush()
     player_total = player_count + 1
-    game_should_start = (
-        room.game_id in {"draughts", "chess"} and player_total == 2
-    ) or (
-        room.game_id in {"ludo", "whot", "golf", "polo", "snooker"}
-        and player_total == room.max_players
-    )
+    game_should_start = player_total >= 2
     if game_should_start:
         try:
             _escrow_practice_room_stakes(db, room)
             _start_room_game(db, room)
+            db.execute(
+                update(models.PracticeRoomInvitation)
+                .where(
+                    models.PracticeRoomInvitation.room_id == room.id,
+                    models.PracticeRoomInvitation.status == "pending",
+                )
+                .values(status="expired", responded_at=models.now())
+            )
         except HTTPException:
             db.rollback()
             raise
@@ -2334,14 +2390,195 @@ async def join_practice_room(
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(409, "Room changed while joining; refresh and try again") from exc
-    if game_should_start:
-        await room_updates.publish(room.id, 0)
     return {
         "room_id": room.id,
         "players": player_count + 1,
         "max_players": room.max_players,
         "game_started": game_should_start,
     }
+
+
+@app.post("/rooms/{room_id}/join")
+async def join_practice_room(
+    room_id: int,
+    user: models.User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    result = _join_room_for_user(room_id, user, db)
+    await room_updates.publish(room_id, 0)
+    return result
+
+
+@app.post("/rooms/{room_id}/invitations", status_code=201)
+def invite_player_to_practice_room(
+    room_id: int,
+    body: PracticeRoomInvitationCreate,
+    user: models.User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    room = db.get(models.PracticeRoom, room_id)
+    if room is None:
+        raise HTTPException(404, "Practice room not found")
+    if room.host_user_id != user.id:
+        raise HTTPException(403, "Only the room host can invite players")
+
+    game_model = HISTORICAL_GAME_MODELS[room.game_id]
+    game_status = db.scalar(
+        select(game_model.status).where(game_model.room_id == room.id)
+    )
+    if game_status is not None:
+        raise HTTPException(409, "Players can only be invited before the game starts")
+
+    player_count = db.scalar(
+        select(func.count(models.PracticeRoomSeat.id)).where(
+            models.PracticeRoomSeat.room_id == room.id
+        )
+    ) or 0
+    if player_count >= room.max_players:
+        raise HTTPException(409, "This practice room is full")
+
+    username = body.username.strip().lower()
+    invited_user = db.scalar(
+        select(models.User).where(func.lower(models.User.username) == username)
+    )
+    if invited_user is None:
+        raise HTTPException(404, "No user found with that username")
+    if invited_user.id == user.id:
+        raise HTTPException(422, "You cannot invite yourself")
+    if db.scalar(
+        select(models.PracticeRoomSeat.id).where(
+            models.PracticeRoomSeat.room_id == room.id,
+            models.PracticeRoomSeat.user_id == invited_user.id,
+        )
+    ):
+        raise HTTPException(409, "That player is already in this room")
+
+    invitation = db.scalar(
+        select(models.PracticeRoomInvitation)
+        .where(
+            models.PracticeRoomInvitation.room_id == room.id,
+            models.PracticeRoomInvitation.invited_user_id == invited_user.id,
+        )
+        .with_for_update()
+    )
+    if invitation is not None and invitation.status == "pending":
+        return {
+            "id": invitation.id,
+            "room_id": room.id,
+            "username": invited_user.username,
+            "status": invitation.status,
+        }
+    if invitation is None:
+        invitation = models.PracticeRoomInvitation(
+            room_id=room.id,
+            invited_by_user_id=user.id,
+            invited_user_id=invited_user.id,
+        )
+        db.add(invitation)
+    else:
+        invitation.invited_by_user_id = user.id
+        invitation.status = "pending"
+        invitation.created_at = models.now()
+        invitation.responded_at = None
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "The invitation changed; refresh and try again") from exc
+    db.refresh(invitation)
+    return {
+        "id": invitation.id,
+        "room_id": room.id,
+        "username": invited_user.username,
+        "status": invitation.status,
+    }
+
+
+@app.get("/room-invitations")
+def get_room_invitations(
+    user: models.User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    rows = db.execute(
+        select(
+            models.PracticeRoomInvitation,
+            models.User.username,
+            models.PracticeRoom,
+            select(func.count(models.PracticeRoomSeat.id))
+            .where(models.PracticeRoomSeat.room_id == models.PracticeRoom.id)
+            .scalar_subquery(),
+        )
+        .join(
+            models.User,
+            models.User.id == models.PracticeRoomInvitation.invited_by_user_id,
+        )
+        .join(
+            models.PracticeRoom,
+            models.PracticeRoom.id == models.PracticeRoomInvitation.room_id,
+        )
+        .where(
+            models.PracticeRoomInvitation.invited_user_id == user.id,
+            models.PracticeRoomInvitation.status == "pending",
+        )
+        .order_by(models.PracticeRoomInvitation.created_at.desc())
+        .limit(50)
+    ).all()
+    return [
+        {
+            "id": invitation.id,
+            "room_id": room.id,
+            "room_name": room.name,
+            "game_id": room.game_id,
+            "invited_by": invited_by,
+            "players": player_count,
+            "max_players": room.max_players,
+            "stake_kobo": room.stake_kobo,
+            "created_at": invitation.created_at,
+        }
+        for invitation, invited_by, room, player_count in rows
+    ]
+
+
+@app.post("/room-invitations/{invitation_id}/accept")
+async def accept_room_invitation(
+    invitation_id: int,
+    user: models.User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    invitation = db.get(models.PracticeRoomInvitation, invitation_id)
+    if (
+        invitation is None
+        or invitation.invited_user_id != user.id
+        or invitation.status != "pending"
+    ):
+        raise HTTPException(404, "Room invitation not found")
+    result = _join_room_for_user(
+        invitation.room_id,
+        user,
+        db,
+        invitation=invitation,
+    )
+    await room_updates.publish(result["room_id"], 0)
+    return result
+
+
+@app.post("/room-invitations/{invitation_id}/decline")
+def decline_room_invitation(
+    invitation_id: int,
+    user: models.User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    invitation = db.get(models.PracticeRoomInvitation, invitation_id)
+    if (
+        invitation is None
+        or invitation.invited_user_id != user.id
+        or invitation.status != "pending"
+    ):
+        raise HTTPException(404, "Room invitation not found")
+    invitation.status = "declined"
+    invitation.responded_at = models.now()
+    db.commit()
+    return {"id": invitation.id, "status": invitation.status}
 
 
 def _as_utc(value: datetime) -> datetime:

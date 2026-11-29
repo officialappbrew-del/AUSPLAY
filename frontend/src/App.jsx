@@ -477,6 +477,45 @@ function mergeChatMessages(current, incoming) {
   return [...messagesById.values()].sort((first, second) => first.id - second.id);
 }
 
+function RoomInvitationForm({ token, roomId, onNotice }) {
+  const [username, setUsername] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  async function invitePlayer(event) {
+    event.preventDefault();
+    setSubmitting(true);
+    try {
+      const invitation = await api.invitePracticeRoomPlayer(token, roomId, username);
+      setUsername("");
+      onNotice(`Invitation sent to @${invitation.username}.`);
+    } catch (error) {
+      onNotice(`Could not send invitation: ${error.message}`);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <form className="room-invite-form" onSubmit={invitePlayer}>
+      <label>
+        Invite by username
+        <input
+          value={username}
+          onChange={(event) => setUsername(event.target.value)}
+          minLength={3}
+          maxLength={32}
+          autoComplete="off"
+          placeholder="Enter their username"
+          required
+        />
+      </label>
+      <ActionButton className="btn room-join" type="submit" loading={submitting}>
+        Send invite
+      </ActionButton>
+    </form>
+  );
+}
+
 function PracticeRoomChat({ token, roomId, username }) {
   const [messages, setMessages] = useState([]);
   const [hasOlderMessages, setHasOlderMessages] = useState(false);
@@ -4633,12 +4672,17 @@ function HomeApp() {
   const [showSelectedGameOptions, setShowSelectedGameOptions] = useState(false);
   const [maxPlayers, setMaxPlayers] = useState(2);
   const [roomStake, setRoomStake] = useState("0");
+  const [roomIsPublic, setRoomIsPublic] = useState(false);
   const [busyRoom, setBusyRoom] = useState(null);
+  const [roomInvitations, setRoomInvitations] = useState([]);
+  const [roomInvitationsError, setRoomInvitationsError] = useState("");
+  const [busyInvitation, setBusyInvitation] = useState(null);
   const [creatingRoom, setCreatingRoom] = useState(false);
   const [reportRoomId, setReportRoomId] = useState(null);
   const [gameActionPending, setGameActionPending] = useState(false);
   const [pendingSquare, setPendingSquare] = useState(null);
   const roomsRequestId = useRef(0);
+  const invitationRequestId = useRef(0);
   const profileRequestId = useRef(0);
   const loadedResults = useRef("");
   const waitingRoomKey = session && !activeGame
@@ -4752,6 +4796,35 @@ function HomeApp() {
   }, []);
   useEffect(() => {
     reloadRooms().catch(() => {});
+  }, [session?.token]);
+  useEffect(() => {
+    if (!session) {
+      invitationRequestId.current += 1;
+      setRoomInvitations([]);
+      setRoomInvitationsError("");
+      return undefined;
+    }
+
+    let refreshing = false;
+    const refresh = () => {
+      if (refreshing) return;
+      refreshing = true;
+      reloadInvitations()
+        .catch(() => {})
+        .finally(() => {
+          refreshing = false;
+        });
+    };
+    refresh();
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") refresh();
+    }, 5000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      invitationRequestId.current += 1;
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", refresh);
+    };
   }, [session?.token]);
   useEffect(() => {
     if (!session) {
@@ -5073,6 +5146,21 @@ function HomeApp() {
     }
   }
 
+  async function reloadInvitations() {
+    const requestId = ++invitationRequestId.current;
+    setRoomInvitationsError("");
+    try {
+      const invitations = await api.getRoomInvitations(session.token);
+      if (requestId === invitationRequestId.current) setRoomInvitations(invitations);
+      return invitations;
+    } catch (error) {
+      if (requestId === invitationRequestId.current) {
+        setRoomInvitationsError(error.message);
+      }
+      throw error;
+    }
+  }
+
   async function openGame(room) {
     setNotice("");
     const cachedGame = readCachedRoomGame(session.username, room.id);
@@ -5105,11 +5193,23 @@ function HomeApp() {
         name: roomName,
         max_players: maxPlayers,
         stake_kobo: stakeKobo,
+        is_public: roomIsPublic,
       });
       setRoomName("");
       setRoomStake("0");
+      setRoomIsPublic(false);
+      setRoomSearch("");
+      setRoomAvailabilityFilter("all");
+      setRoomGameFilter(gameId);
+      setSelectedGameFilter(gameId);
       await reloadRooms();
-      setNotice(`Practice room "${room.name}" created.`);
+      window.setTimeout(() => {
+        document.getElementById(`practice-room-${room.id}`)
+          ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 0);
+      setNotice(
+        `Practice room "${room.name}" created. You are in the waiting room; invite players or keep it open while they join.`,
+      );
     } catch (err) {
       setNotice(err.message);
     } finally {
@@ -5138,6 +5238,50 @@ function HomeApp() {
       setNotice(err.message);
     } finally {
       setBusyRoom(null);
+    }
+  }
+
+  async function acceptRoomInvite(invitation) {
+    if (
+      invitation.stake_kobo > 0
+      && !window.confirm(
+        `This room stakes ${formatNaira(invitation.stake_kobo)} per player. Your stake is held when the game starts. Join?`,
+      )
+    ) return;
+    setBusyInvitation(invitation.id);
+    setNotice("");
+    try {
+      const result = await api.acceptRoomInvitation(session.token, invitation.id);
+      await Promise.all([reloadRooms(), reloadInvitations()]);
+      if (result.game_started) {
+        await openGame({ id: invitation.room_id, name: invitation.room_name });
+      } else {
+        setNotice(
+          `You joined "${invitation.room_name}" (${result.players}/${result.max_players}). Waiting for players.`,
+        );
+        window.setTimeout(() => {
+          document.getElementById(`practice-room-${invitation.room_id}`)
+            ?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }, 0);
+      }
+    } catch (error) {
+      setNotice(`Could not join the invited room: ${error.message}`);
+    } finally {
+      setBusyInvitation(null);
+    }
+  }
+
+  async function declineRoomInvite(invitationId) {
+    setBusyInvitation(invitationId);
+    setNotice("");
+    try {
+      await api.declineRoomInvitation(session.token, invitationId);
+      await reloadInvitations();
+      setNotice("Room invitation declined.");
+    } catch (error) {
+      setNotice(`Could not decline the invitation: ${error.message}`);
+    } finally {
+      setBusyInvitation(null);
     }
   }
 
@@ -5755,7 +5899,7 @@ function HomeApp() {
             <h2>Practice rooms</h2>
           </div>
           <div className="room-heading-actions">
-            <p className="section-note">Free play is available; rooms may also offer an optional NGN stake.</p>
+            <p className="section-note">Rooms are private unless the host chooses to make one public.</p>
             <ActionButton className="link" onClick={() => reloadRooms().catch((err) => setNotice(err.message))}>
               {roomsLoading ? "Refreshing..." : "Refresh"}
             </ActionButton>
@@ -5773,6 +5917,68 @@ function HomeApp() {
             )}
           </div>
         </div>
+        {session && (
+          (roomInvitations.length > 0 || roomInvitationsError)
+          && (
+            <section className="room-invitations" aria-label="Practice room invitations">
+              <div className="room-invitations-heading">
+                <h3>Room invitations</h3>
+                {roomInvitations.length > 0 && (
+                  <span className="room-invitation-count">{roomInvitations.length} new</span>
+                )}
+              </div>
+              {roomInvitationsError && (
+                <div className="rooms-error">
+                  <p role="alert">Could not load room invitations: {roomInvitationsError}</p>
+                  <ActionButton
+                    className="link"
+                    onClick={() => reloadInvitations().catch(() => {})}
+                  >
+                    Try again
+                  </ActionButton>
+                </div>
+              )}
+              <div className="room-invitation-list">
+                {roomInvitations.map((invitation) => {
+                  const invitationGameName = games.find(
+                    (game) => game.id === invitation.game_id,
+                  )?.name || invitation.game_id;
+                  return (
+                    <article className="room-invitation-card" key={invitation.id}>
+                      <div>
+                        <strong>{invitation.room_name}</strong>
+                        <p>
+                          @{invitation.invited_by} invited you to play {invitationGameName}.
+                          {" "}{invitation.players} of {invitation.max_players} players are in.
+                        </p>
+                        {invitation.stake_kobo > 0 && (
+                          <p>Stake: {formatNaira(invitation.stake_kobo)} per player.</p>
+                        )}
+                      </div>
+                      <div className="room-invitation-actions">
+                        <ActionButton
+                          className="btn"
+                          onClick={() => acceptRoomInvite(invitation)}
+                          loading={busyInvitation === invitation.id}
+                          disabled={busyInvitation !== null && busyInvitation !== invitation.id}
+                        >
+                          Join room
+                        </ActionButton>
+                        <ActionButton
+                          className="link"
+                          onClick={() => declineRoomInvite(invitation.id)}
+                          disabled={busyInvitation !== null}
+                        >
+                          Decline
+                        </ActionButton>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          )
+        )}
         {session ? (
           <form className="card room-form" onSubmit={createRoom}>
             <h3>Create a practice room</h3>
@@ -5802,7 +6008,7 @@ function HomeApp() {
               </select>
             </label>
             <label>
-              Players
+              Max players
               <select value={maxPlayers} onChange={(e) => setMaxPlayers(Number(e.target.value))}>
                 {playerOptions.map((count) => <option key={count} value={count}>{count} players</option>)}
               </select>
@@ -5817,8 +6023,16 @@ function HomeApp() {
                 onChange={(event) => setRoomStake(event.target.value)}
               />
             </label>
+            <label className="room-public-toggle">
+              <input
+                type="checkbox"
+                checked={roomIsPublic}
+                onChange={(event) => setRoomIsPublic(event.target.checked)}
+              />
+              <span>Make this room public so any player can find and join it</span>
+            </label>
             <p className="section-note">
-              Stakes are reserved only when the room fills and the game starts. Ties are refunded; winners receive the pot less 10% of losing stakes.
+              Private by default. Invite players by username after creating. The match starts when a second player joins; stakes are reserved then.
             </p>
             <ActionButton className="btn" type="submit" loading={creatingRoom}>
               {creatingRoom ? "Creating..." : "Create room"}
@@ -5883,7 +6097,11 @@ function HomeApp() {
               const availability = getRoomAvailability(room);
               const gameName = games.find((game) => game.id === room.game_id)?.name || room.game_id;
               return (
-                <div className="card room-card" key={room.id}>
+                <div
+                  className="card room-card"
+                  id={`practice-room-${room.id}`}
+                  key={room.id}
+                >
                   <div className="room-card-heading">
                     <h3>{room.name}</h3>
                     <span className={`room-status ${availability}`}>
@@ -5893,6 +6111,7 @@ function HomeApp() {
                   <div className="room-meta">
                     <span className="room-game-name">{gameName}</span>
                     <span>Hosted by <PlayerProfileLink username={room.host} /></span>
+                    <span>{room.is_public ? "Public room" : "Private room"}</span>
                   </div>
                   <p className="room-capacity">
                     <span aria-hidden="true">♟</span> {room.players} of {room.max_players} players
@@ -5926,8 +6145,23 @@ function HomeApp() {
                   )}
                   {session && room.viewer_is_seated && room.game_status === "not_started" && (
                     <p className="room-unavailable">
-                      You’re in. Waiting for more players.
+                      {room.viewer_is_host
+                        ? room.players === 1
+                          ? "Your room is ready. No one else has joined yet; invite a player or keep this page open."
+                          : `${room.players} players have joined. Waiting for the next player.`
+                        : "You’re in. Waiting for more players."}
                     </p>
+                  )}
+                  {session && room.viewer_is_host && room.game_status === "not_started" && (
+                    room.players < room.max_players
+                      ? (
+                        <RoomInvitationForm
+                          token={session.token}
+                          roomId={room.id}
+                          onNotice={setNotice}
+                        />
+                      )
+                      : <p className="room-unavailable">The room is full; the game is starting.</p>
                   )}
                   {!session && availability === "waiting" && (
                     <p className="room-unavailable">Log in to join this room.</p>

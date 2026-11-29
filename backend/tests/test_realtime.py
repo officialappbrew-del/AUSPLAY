@@ -151,6 +151,7 @@ class RoomWebSocketTests(unittest.TestCase):
                 name="Waiting room",
                 host_user_id=host.id,
                 max_players=2,
+                is_public=True,
             )
             db.add(waiting_room)
             db.flush()

@@ -81,7 +81,9 @@ class GolfRoomTests(unittest.TestCase):
         with self.session_factory() as db:
             host = db.get(models.User, self.player_ids[0])
             room = main.create_practice_room(
-                main.PracticeRoomCreate(game_id="golf", name="Golf room", max_players=2),
+                main.PracticeRoomCreate(
+                    game_id="golf", name="Golf room", max_players=2, is_public=True
+                ),
                 host,
                 db,
             )

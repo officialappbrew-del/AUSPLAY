@@ -77,7 +77,9 @@ class PoloRoomTests(unittest.TestCase):
         with self.session_factory() as db:
             captain_a = db.get(models.User, self.player_ids[0])
             room = main.create_practice_room(
-                main.PracticeRoomCreate(game_id="polo", name="Polo room", max_players=2),
+                main.PracticeRoomCreate(
+                    game_id="polo", name="Polo room", max_players=2, is_public=True
+                ),
                 captain_a,
                 db,
             )

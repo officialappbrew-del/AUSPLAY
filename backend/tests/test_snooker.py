@@ -91,6 +91,7 @@ class SnookerRoomTests(unittest.TestCase):
                     game_id="snooker",
                     name="Snooker room",
                     max_players=2,
+                    is_public=True,
                 ),
                 player_a,
                 db,
