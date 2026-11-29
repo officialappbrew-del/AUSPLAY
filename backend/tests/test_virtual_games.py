@@ -254,8 +254,61 @@ class VirtualGameTests(unittest.TestCase):
             len(main.VIRTUAL_GAME_LABELS) * main.VIRTUAL_SET_COUNT,
         )
         self.assertEqual(len(refreshed_feed["active_rounds"]), len(feed["active_rounds"]))
-        self.assertLess(initial_statement_count, 150)
+        self.assertLess(initial_statement_count, 60)
         self.assertLess(statement_count, 30)
+
+    def test_completed_history_reads_all_game_tables_in_two_statements(self):
+        with self.session_factory() as db:
+            self._seed_completed_chess(db, count=3)
+            statement_count = 0
+
+            def count_statement(*statement_args: object):
+                nonlocal statement_count
+                if len(statement_args) > 2 and statement_args[2]:
+                    statement_count += 1
+
+            event.listen(self.engine, "before_cursor_execute", count_statement)
+            try:
+                records = main._completed_historical_records(db)
+            finally:
+                event.remove(self.engine, "before_cursor_execute", count_statement)
+
+        self.assertEqual(len(records), 3)
+        self.assertTrue(all(record["game_id"] == "chess" for record in records))
+        self.assertTrue(all(record["participant_count"] == 2 for record in records))
+        self.assertEqual(statement_count, 2)
+
+    def test_expired_virtual_rounds_settle_without_per_round_bet_queries(self):
+        with self.session_factory() as db:
+            player = db.get(models.User, self.predictor_id)
+            main.get_virtual_games(player, db)
+            expired_at = models.now() - timedelta(
+                seconds=main.VIRTUAL_SIMULATION_SECONDS + 1
+            )
+            for virtual_round in db.scalars(
+                select(models.VirtualRound).where(models.VirtualRound.status == "open")
+            ).all():
+                virtual_round.closes_at = expired_at
+            db.commit()
+
+            statement_count = 0
+
+            def count_statement(*statement_args: object):
+                nonlocal statement_count
+                if len(statement_args) > 2 and statement_args[2]:
+                    statement_count += 1
+
+            event.listen(self.engine, "before_cursor_execute", count_statement)
+            try:
+                feed = main.get_virtual_games(player, db)
+            finally:
+                event.remove(self.engine, "before_cursor_execute", count_statement)
+
+        self.assertEqual(
+            len(feed["active_rounds"]),
+            len(main.VIRTUAL_GAME_LABELS) * main.VIRTUAL_SET_COUNT,
+        )
+        self.assertLess(statement_count, 25)
 
     def test_round_locks_during_simulation_then_reveals_and_rotates_players(self):
         with self.session_factory() as db:

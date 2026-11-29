@@ -521,6 +521,7 @@ footer { border-top:1px solid var(--border); padding:32px 0 48px; color:var(--mu
   .room-heading-actions { justify-content:flex-start; flex-wrap:wrap; gap:6px; margin-top:10px; }
   .room-heading-actions .section-note { flex-basis:100%; margin-top:0; }
   .room-actions { display:flex; flex-wrap:wrap; }
+  .solo-game-section .game-toolbar .room-actions { flex-wrap:nowrap; gap:4px; }
   .room-actions .link { padding-left:0; }
   .game-toolbar { flex-wrap:wrap; gap:12px; }
   .game-toolbar > :first-child { flex:1 1 100%; }

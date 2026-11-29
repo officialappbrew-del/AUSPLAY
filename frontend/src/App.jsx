@@ -2618,9 +2618,22 @@ function BoardPlayerLabel({
   );
 }
 
-function ChessBoard({ game, selectedSquare, onSquareClick, actionPending, pendingSquare }) {
+function ChessBoard({
+  game,
+  selectedSquare,
+  onSquareClick,
+  actionPending,
+  pendingSquare,
+  boardRotated: externalBoardRotated,
+  onRotateBoard,
+  rotateButtonInToolbar = false,
+}) {
   const { state, legal_moves: legalMoves, viewer, players } = game;
-  const [boardRotated, setBoardRotated] = useState(false);
+  const [localBoardRotated, setLocalBoardRotated] = useState(false);
+  const boardRotated = externalBoardRotated ?? localBoardRotated;
+  const rotateBoard = onRotateBoard || (() => {
+    setLocalBoardRotated((rotated) => !rotated);
+  });
   const boardRows = orientBoard180(state.board, boardRotated);
   const topPlayerColor = boardRotated ? "white" : "black";
   const bottomPlayerColor = boardRotated ? "black" : "white";
@@ -2645,12 +2658,11 @@ function ChessBoard({ game, selectedSquare, onSquareClick, actionPending, pendin
   return (
     <div className="game-layout">
       <div className="board-with-players">
-        <div className="board-tools">
-          <RotateBoardButton
-            rotated={boardRotated}
-            onClick={() => setBoardRotated((rotated) => !rotated)}
-          />
-        </div>
+        {!rotateButtonInToolbar && (
+          <div className="board-tools">
+            <RotateBoardButton rotated={boardRotated} onClick={rotateBoard} />
+          </div>
+        )}
         <BoardPlayerLabel
           name={game.player_display_names?.[topPlayerColor] || players[topPlayerColor]}
           username={players[topPlayerColor]}
@@ -3536,17 +3548,15 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
           >
             <GameActionIcon action="quit" />
           </ActionButton>
+          <RotateBoardButton
+            rotated={boardRotated}
+            onClick={() => setBoardRotated((rotated) => !rotated)}
+          />
           <GameHelpButton gameId="draughts" gameName="Draughts" rulebook={rulebook} />
         </div>
       </div>
       <div className="solo-draughts-layout">
         <div className="board-with-players">
-          <div className="board-tools">
-            <RotateBoardButton
-              rotated={boardRotated}
-              onClick={() => setBoardRotated((rotated) => !rotated)}
-            />
-          </div>
           <p className="sr-only" role="status" aria-live="polite">
             {statusMessage}
             {progressSaving ? " Saving your level progress." : ""}
@@ -3718,6 +3728,7 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [selectedSquare, setSelectedSquare] = useState(null);
+  const [boardRotated, setBoardRotated] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [confirmation, setConfirmation] = useState(null);
   const [showCongratulations, setShowCongratulations] = useState(false);
@@ -3892,6 +3903,12 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
           >
             <GameActionIcon action="quit" />
           </ActionButton>
+          {gameId === "chess" && (
+            <RotateBoardButton
+              rotated={boardRotated}
+              onClick={() => setBoardRotated((rotated) => !rotated)}
+            />
+          )}
           <GameHelpButton gameId={gameId} gameName={gameName} rulebook={rulebook} />
         </div>
       </div>
@@ -3919,6 +3936,9 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
               onSquareClick={chooseChessSquare}
               actionPending={pending}
               pendingSquare={null}
+              boardRotated={boardRotated}
+              onRotateBoard={() => setBoardRotated((rotated) => !rotated)}
+              rotateButtonInToolbar
             />
           ) : gameId === "ludo" ? (
             <LudoBoard

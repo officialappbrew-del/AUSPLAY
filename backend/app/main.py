@@ -29,7 +29,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import httpx
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, case, delete, event, func, literal, select, tuple_, union_all, update
+from sqlalchemy import and_, case, delete, event, func, insert, literal, select, tuple_, union_all, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, aliased
 
@@ -2345,17 +2345,26 @@ def _as_utc(value: datetime) -> datetime:
 
 
 def _completed_historical_records(db: Session) -> list[dict]:
-    records = []
-    for game_id, game_model in HISTORICAL_GAME_MODELS.items():
-        games = db.scalars(
-            select(game_model)
-            .where(game_model.status == "finished")
-            .order_by(game_model.updated_at.desc())
-            .limit(1000)
-        ).all()
-        if not games:
-            continue
-        room_ids = [game.room_id for game in games]
+    game_history = [
+        select(
+            literal(game_id).label("game_id"),
+            game_model.id.label("source_game_id"),
+            game_model.room_id.label("source_room_id"),
+            game_model.state.label("state"),
+            game_model.updated_at.label("updated_at"),
+        )
+        .where(game_model.status == "finished")
+        .order_by(game_model.updated_at.desc())
+        .limit(1000)
+        .subquery(f"{game_id}_history")
+        for game_id, game_model in HISTORICAL_GAME_MODELS.items()
+    ]
+    historical_games = db.execute(
+        union_all(*(select(history) for history in game_history))
+    ).mappings().all()
+    room_ids = {game["source_room_id"] for game in historical_games}
+    players_by_room: dict[int, list[int]] = {}
+    if room_ids:
         seat_rows = db.execute(
             select(
                 models.PracticeRoomSeat.room_id,
@@ -2365,37 +2374,37 @@ def _completed_historical_records(db: Session) -> list[dict]:
             .where(models.PracticeRoomSeat.room_id.in_(room_ids))
             .order_by(models.PracticeRoomSeat.room_id, models.PracticeRoomSeat.seat_number)
         ).all()
-        players_by_room: dict[int, list[int]] = {}
         for room_id, player_id, _ in seat_rows:
             players_by_room.setdefault(room_id, []).append(player_id)
 
-        for game in games:
-            state = game.state
-            if state.get("status") != "finished":
+    records = []
+    for game in historical_games:
+        state = game["state"]
+        if state.get("status") != "finished":
+            continue
+        player_ids = players_by_room.get(game["source_room_id"], [])
+        if not 2 <= len(player_ids) <= 4:
+            continue
+        winner_user_ids = state.get("winner_user_ids")
+        if winner_user_ids is None:
+            winner_user_id = state.get("winner_user_id")
+            winner_user_ids = [] if winner_user_id is None else [winner_user_id]
+        winners = set(winner_user_ids)
+        if len(winners) == 1:
+            winner_id = next(iter(winners))
+            if winner_id not in player_ids:
                 continue
-            player_ids = players_by_room.get(game.room_id, [])
-            if not 2 <= len(player_ids) <= 4:
-                continue
-            winner_user_ids = state.get("winner_user_ids")
-            if winner_user_ids is None:
-                winner_user_id = state.get("winner_user_id")
-                winner_user_ids = [] if winner_user_id is None else [winner_user_id]
-            winners = set(winner_user_ids)
-            if len(winners) == 1:
-                winner_id = next(iter(winners))
-                if winner_id not in player_ids:
-                    continue
-                outcome_key = f"player_{player_ids.index(winner_id) + 1}"
-            else:
-                outcome_key = "draw"
-            records.append({
-                "game_id": game_id,
-                "source_game_id": game.id,
-                "source_room_id": game.room_id,
-                "participant_count": len(player_ids),
-                "outcome_key": outcome_key,
-                "updated_at": game.updated_at,
-            })
+            outcome_key = f"player_{player_ids.index(winner_id) + 1}"
+        else:
+            outcome_key = "draw"
+        records.append({
+            "game_id": game["game_id"],
+            "source_game_id": game["source_game_id"],
+            "source_room_id": game["source_room_id"],
+            "participant_count": len(player_ids),
+            "outcome_key": outcome_key,
+            "updated_at": game["updated_at"],
+        })
     return records
 
 
@@ -2417,15 +2426,20 @@ def _round_odds(records: list[dict], source: dict) -> tuple[dict[str, int], int]
     return odds, len(history)
 
 
-def _settle_virtual_round(db: Session, virtual_round: models.VirtualRound) -> None:
+def _settle_virtual_round(
+    db: Session,
+    virtual_round: models.VirtualRound,
+    bets: list[models.VirtualBet] | None = None,
+) -> None:
     if virtual_round.status != "open":
         return
     now = models.now()
-    bets = db.scalars(
-        select(models.VirtualBet)
-        .where(models.VirtualBet.round_id == virtual_round.id)
-        .with_for_update()
-    ).all()
+    if bets is None:
+        bets = db.scalars(
+            select(models.VirtualBet)
+            .where(models.VirtualBet.round_id == virtual_round.id)
+            .with_for_update()
+        ).all()
     if virtual_round.is_demo:
         for bet in bets:
             bet.payout_kobo = 0
@@ -2483,28 +2497,33 @@ def _settle_virtual_round(db: Session, virtual_round: models.VirtualRound) -> No
     virtual_round.settled_at = now
 
 
-def _prune_settled_demo_rounds(db: Session, game_id: str) -> None:
-    retained_round_ids = (
-        select(models.VirtualRound.id)
+def _prune_settled_demo_rounds(db: Session, game_ids: str | set[str]) -> None:
+    if isinstance(game_ids, str):
+        game_ids = {game_ids}
+    if not game_ids:
+        return
+
+    ranked_rounds = (
+        select(
+            models.VirtualRound.id.label("id"),
+            func.row_number().over(
+                partition_by=models.VirtualRound.game_id,
+                order_by=(
+                    models.VirtualRound.settled_at.desc(),
+                    models.VirtualRound.id.desc(),
+                ),
+            ).label("position"),
+        )
         .where(
             models.VirtualRound.is_demo.is_(True),
-            models.VirtualRound.game_id == game_id,
+            models.VirtualRound.game_id.in_(game_ids),
             models.VirtualRound.status == "settled",
         )
-        .order_by(
-            models.VirtualRound.settled_at.desc(),
-            models.VirtualRound.id.desc(),
-        )
-        .limit(VIRTUAL_SET_COUNT)
+        .subquery()
     )
     expired_round_ids = (
-        select(models.VirtualRound.id)
-        .where(
-            models.VirtualRound.is_demo.is_(True),
-            models.VirtualRound.game_id == game_id,
-            models.VirtualRound.status == "settled",
-            models.VirtualRound.id.not_in(retained_round_ids),
-        )
+        select(ranked_rounds.c.id)
+        .where(ranked_rounds.c.position > VIRTUAL_SET_COUNT)
     )
     db.execute(
         delete(models.VirtualBet).where(
@@ -2612,7 +2631,6 @@ def _open_or_rotate_virtual_round(
         if simulation_ends_at > _as_utc(models.now()):
             return virtual_round
         _settle_virtual_round(db, virtual_round)
-        db.flush()
         if not virtual_round.is_demo and cache_key in open_source_ids_cache:
             open_source_ids_cache[cache_key].discard(virtual_round.source_game_id)
 
@@ -2709,8 +2727,36 @@ def _open_or_rotate_virtual_round(
             opened_at=models.now(),
             closes_at=models.now() + timedelta(seconds=VIRTUAL_BETTING_SECONDS),
         )
-    db.add(virtual_round)
     return virtual_round
+
+
+def _insert_virtual_rounds(db: Session, virtual_rounds: list[models.VirtualRound]) -> None:
+    new_rounds = [virtual_round for virtual_round in virtual_rounds if virtual_round.id is None]
+    if not new_rounds:
+        return
+
+    db.flush()
+    values = [
+        {
+            "game_id": virtual_round.game_id,
+            "source_game_id": virtual_round.source_game_id,
+            "source_room_id": virtual_round.source_room_id,
+            "participant_count": virtual_round.participant_count,
+            "slot_number": virtual_round.slot_number,
+            "outcome_key": virtual_round.outcome_key,
+            "odds": virtual_round.odds,
+            "sample_size": virtual_round.sample_size,
+            "is_demo": virtual_round.is_demo,
+            "commission_kobo": virtual_round.commission_kobo or 0,
+            "status": virtual_round.status,
+            "opened_at": virtual_round.opened_at,
+            "closes_at": virtual_round.closes_at,
+            "settled_at": virtual_round.settled_at,
+        }
+        for virtual_round in new_rounds
+    ]
+    for offset in range(0, len(values), 40):
+        db.execute(insert(models.VirtualRound).values(values[offset:offset + 40]))
 
 
 VIRTUAL_GAME_LABELS = {
@@ -2813,12 +2859,95 @@ def get_virtual_games(
                     models.VirtualRound.slot_number,
                 ).in_(round_keys),
             )
+            .order_by(
+                models.VirtualRound.game_id,
+                models.VirtualRound.participant_count,
+                models.VirtualRound.slot_number,
+            )
             .with_for_update()
         ).all()
     }
+    now = _as_utc(models.now())
+    expired_rounds = [
+        round_row
+        for round_row in existing_rounds.values()
+        if _as_utc(round_row.closes_at)
+        + timedelta(seconds=VIRTUAL_SIMULATION_SECONDS) <= now
+    ]
+    if expired_rounds:
+        expired_demo_rounds = [
+            round_row for round_row in expired_rounds if round_row.is_demo
+        ]
+        expired_demo_ids = [round_row.id for round_row in expired_demo_rounds]
+        expired_demo_game_ids = {round_row.game_id for round_row in expired_demo_rounds}
+        if expired_demo_ids:
+            settled_at = models.now()
+            db.execute(
+                update(models.VirtualBet)
+                .where(models.VirtualBet.round_id.in_(expired_demo_ids))
+                .values(payout_kobo=0, updated_at=settled_at)
+            )
+            db.execute(
+                update(models.VirtualRound)
+                .where(
+                    models.VirtualRound.id.in_(expired_demo_ids),
+                    models.VirtualRound.status == "open",
+                )
+                .values(status="settled", settled_at=settled_at)
+                .execution_options(synchronize_session="fetch")
+            )
+
+        expired_recorded_rounds = [
+            round_row for round_row in expired_rounds if not round_row.is_demo
+        ]
+        expired_recorded_ids = [round_row.id for round_row in expired_recorded_rounds]
+        expired_bets_by_round: dict[int, list[models.VirtualBet]] = {}
+        if expired_recorded_ids:
+            expired_bets = db.scalars(
+                select(models.VirtualBet)
+                .where(models.VirtualBet.round_id.in_(expired_recorded_ids))
+                .order_by(models.VirtualBet.round_id, models.VirtualBet.id)
+                .with_for_update()
+            ).all()
+            for bet in expired_bets:
+                expired_bets_by_round.setdefault(bet.round_id, []).append(bet)
+        for round_row in expired_recorded_rounds:
+            _settle_virtual_round(
+                db,
+                round_row,
+                expired_bets_by_round.get(round_row.id, []),
+            )
+        db.flush()
+        _prune_settled_demo_rounds(db, expired_demo_game_ids)
+
     open_source_ids_cache: dict[tuple[str, int], set[int | None]] = {}
     source_usage_counts_cache: dict[tuple[str, int], dict[int | None, int]] = {}
     next_demo_id_cache: dict[str, int] = {}
+    demo_games_to_open = {
+        game_id
+        for game_id, participant_count, slot_number in round_keys
+        if history_counts[(game_id, participant_count)] < 10
+        and (
+            (game_id, participant_count, slot_number) not in existing_rounds
+            or existing_rounds[(game_id, participant_count, slot_number)].status != "open"
+        )
+    }
+    if demo_games_to_open:
+        lowest_demo_ids = dict(db.execute(
+            select(
+                models.VirtualRound.game_id,
+                func.min(models.VirtualRound.source_game_id),
+            )
+            .where(
+                models.VirtualRound.is_demo.is_(True),
+                models.VirtualRound.game_id.in_(demo_games_to_open),
+            )
+            .group_by(models.VirtualRound.game_id)
+        ).all())
+        next_demo_id_cache = {
+            game_id: min(0, lowest_demo_ids.get(game_id) or 0) - 1
+            for game_id in demo_games_to_open
+        }
     try:
         virtual_rounds = [
             _open_or_rotate_virtual_round(
@@ -2834,9 +2963,27 @@ def get_virtual_games(
             )
             for game_id, participant_count, slot_number in round_keys
         ]
-        # Keep loaded round fields available while building the response after commit.
+        _insert_virtual_rounds(db, virtual_rounds)
         db.expire_on_commit = False
         db.commit()
+        persisted_rounds = {
+            (round_row.game_id, round_row.participant_count, round_row.slot_number): round_row
+            for round_row in db.scalars(
+                select(models.VirtualRound).where(
+                    models.VirtualRound.status == "open",
+                    tuple_(
+                        models.VirtualRound.game_id,
+                        models.VirtualRound.participant_count,
+                        models.VirtualRound.slot_number,
+                    ).in_(round_keys),
+                )
+            ).all()
+        }
+        virtual_rounds = [
+            persisted_rounds[key]
+            for key in round_keys
+            if key in persisted_rounds
+        ]
     except IntegrityError:
         logger.exception("Could not initialize virtual-game rounds")
         db.rollback()
@@ -2870,14 +3017,25 @@ def get_virtual_games(
         .order_by(models.VirtualRound.settled_at.desc())
         .limit(VIRTUAL_SET_COUNT * len(VIRTUAL_GAME_LABELS))
     ).all()
+    wallet_balances = dict(db.execute(
+        select(
+            models.LedgerEntry.account,
+            func.coalesce(func.sum(models.LedgerEntry.amount), 0),
+        )
+        .where(
+            models.LedgerEntry.user_id == user.id,
+            models.LedgerEntry.account.in_(("available", "locked")),
+        )
+        .group_by(models.LedgerEntry.account)
+    ).all())
     active_rounds = [
         _public_virtual_round(round_row, my_bets.get(round_row.id))
         for round_row in virtual_rounds
         if round_row.status == "open"
     ]
     return {
-        "available_kobo": _wallet_balance(db, user.id),
-        "locked_kobo": _wallet_balance(db, user.id, "locked"),
+        "available_kobo": wallet_balances.get("available", 0),
+        "locked_kobo": wallet_balances.get("locked", 0),
         "active_round": active_rounds[0] if active_rounds else None,
         "active_rounds": active_rounds,
         "recent_bets": [
