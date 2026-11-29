@@ -2899,7 +2899,7 @@ function WhotSuitSymbol({ suit, style }) {
     case "cross":
       shape = (
         <path
-          d="m15 8 9 10 9-10 7 7-10 9 10 9-7 7-9-10-9 10-7-7 10-9-10-9 7-7Z"
+          d="M18 5h12v13h13v12H30v13H18V30H5V18h13V5Z"
           fill="currentColor"
           stroke="none"
         />
@@ -3026,7 +3026,7 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
         )}
         {canDraw && (
           <ActionButton className="btn" onClick={onDraw} disabled={actionPending}>
-            {actionPending ? "Drawing..." : "Draw one card"}
+            {actionPending ? "Drawing..." : "Draw card and pass turn"}
           </ActionButton>
         )}
       </div>

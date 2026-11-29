@@ -313,10 +313,11 @@ RULEBOOK_DEFAULTS = {
     "whot": {
         "title": "AusPlay Whot",
         "content": (
-            "Play a card that matches the current suit or number, or draw. A 1 holds the next "
-            "player, 2 draws two, 5 draws three, 8 skips, 14 starts a general market, and WHOT "
-            "20 chooses the next suit. Penalty cards do not stack; the first player to empty "
-            "their hand wins."
+            "On your turn, play a card that matches the current suit or number, or draw one "
+            "card even if you have a playable card; drawing passes your turn. A 1 holds the "
+            "next player, 2 draws two, 5 draws three, 8 skips, 14 starts a general market, "
+            "and WHOT 20 chooses the next suit. Penalty cards do not stack; the first player "
+            "to empty their hand wins."
         ),
     },
 }
@@ -1635,11 +1636,7 @@ def _solo_game_response(
             "last_result": state["last_result"],
         }
         response["legal_moves"] = whot.legal_moves(state, user.id)
-        response["can_draw"] = (
-            state["status"] == "active"
-            and state["turn_user_id"] == user.id
-            and not response["legal_moves"]
-        )
+        response["can_draw"] = whot.can_draw(state, user.id)
     return response
 
 
@@ -4726,9 +4723,5 @@ def _whot_game_response(
             "is_turn": state["turn_user_id"] == user.id and game.status == "active",
         },
         "legal_moves": whot.legal_moves(state, user.id),
-        "can_draw": (
-            state["status"] == "active"
-            and state["turn_user_id"] == user.id
-            and not whot.legal_moves(state, user.id)
-        ),
+        "can_draw": whot.can_draw(state, user.id),
     }

@@ -69,6 +69,14 @@ def legal_moves(state: dict[str, Any], player_id: int) -> list[str]:
     ]
 
 
+def can_draw(state: dict[str, Any], player_id: int) -> bool:
+    return (
+        state["status"] == "active"
+        and state["turn_user_id"] == player_id
+        and (bool(state["draw_pile"]) or len(state["discard_pile"]) > 1)
+    )
+
+
 def play_card(
     state: dict[str, Any],
     player_id: int,
@@ -133,20 +141,19 @@ def draw_card(state: dict[str, Any], player_id: int) -> dict[str, Any]:
         raise ValueError("The game has finished")
     if state["turn_user_id"] != player_id:
         raise ValueError("It is not your turn")
-    if legal_moves(state, player_id):
-        raise ValueError("Play a legal card instead of drawing")
     player = _player(state, player_id)
     if player is None:
         raise ValueError("Player is not part of this game")
+    if not can_draw(state, player_id):
+        raise ValueError("There are no cards left to draw")
 
     result = deepcopy(state)
     result_player = _player(result, player_id)
     card = _take_card(result)
-    if card is not None:
-        result_player["hand"].append(card)
-        result["last_result"] = "drew_card"
-    else:
-        result["last_result"] = "draw_pile_empty"
+    if card is None:
+        raise ValueError("There are no cards left to draw")
+    result_player["hand"].append(card)
+    result["last_result"] = "drew_card"
     _advance_turn(result, player_id)
     return result
 

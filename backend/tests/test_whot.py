@@ -130,20 +130,27 @@ class WhotEngineTests(unittest.TestCase):
         self.assertEqual(updated["turn_user_id"], 1)
         self.assertEqual(updated["last_result"], "general_market")
 
-    def test_draw_requires_no_legal_play_and_passes_after_drawing_one(self):
+    def test_draw_is_available_with_a_legal_play_and_passes_after_drawing(self):
         game = state(
-            [[card("triangle", 9)], [card("square", 7)]],
+            [[card("circle", 9)], [card("square", 7)]],
             draw_pile=[card("cross", 10)],
         )
         game["current_suit"] = "circle"
 
+        self.assertTrue(whot.can_draw(game, 1))
         updated = whot.draw_card(game, 1)
 
         self.assertEqual(len(updated["players"][0]["hand"]), 2)
         self.assertEqual(updated["turn_user_id"], 2)
         self.assertEqual(updated["last_result"], "drew_card")
-        with self.assertRaisesRegex(ValueError, "Play a legal card"):
-            whot.draw_card(state([[card("circle", 9)], []]), 1)
+
+    def test_draw_is_unavailable_when_no_cards_remain(self):
+        game = state([[card("triangle", 9)], [card("square", 7)]])
+        game["current_suit"] = "circle"
+
+        self.assertFalse(whot.can_draw(game, 1))
+        with self.assertRaisesRegex(ValueError, "no cards left"):
+            whot.draw_card(game, 1)
 
     def test_draw_recycles_the_discard_pile_without_the_top_card(self):
         top_card = card("circle", 3)
