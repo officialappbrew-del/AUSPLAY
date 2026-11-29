@@ -1915,7 +1915,7 @@ function NavigationIcon({ name }) {
   );
 }
 
-function VirtualGamesWorkspace({ session, games, onLogin }) {
+function VirtualGamesWorkspace({ session, games, onLogin, isFocused, onCloseFocus }) {
   const [data, setData] = useState(null);
   const [wallet, setWallet] = useState(null);
   const [catalogue, setCatalogue] = useState([]);
@@ -2330,6 +2330,11 @@ function VirtualGamesWorkspace({ session, games, onLogin }) {
           <h2>Predict a past match</h2>
         </div>
         <p className="section-note">Completed AusPlay matches, replayed as a timed simulation.</p>
+        {isFocused && (
+          <ActionButton className="link" onClick={onCloseFocus}>
+            Back to AusPlay
+          </ActionButton>
+        )}
       </div>
       {!session ? (
         <>
@@ -4748,6 +4753,10 @@ function HomeApp() {
   const [soloGameId, setSoloGameId] = useState("draughts");
   const [startSoloAfterAuth, setStartSoloAfterAuth] = useState(false);
   const [startRoomsAfterAuth, setStartRoomsAfterAuth] = useState(false);
+  const [virtualGamesFocused, setVirtualGamesFocused] = useState(() => (
+    window.location.hash === "#predictions"
+    || new URLSearchParams(window.location.search).get("payment") === "wallet"
+  ));
   const authRedirectTimer = useRef(null);
   const restoredResumeUsername = useRef("");
   const [selectedSquare, setSelectedSquare] = useState(null);
@@ -4777,6 +4786,9 @@ function HomeApp() {
   const loadedResults = useRef("");
   const waitingRoom = rooms.find((room) => room.id === waitingRoomId) || null;
   const roomFocus = Boolean(session && waitingRoom && !activeGame && !soloGameOpen);
+  const predictionFocus = Boolean(
+    virtualGamesFocused && !activeGame && !soloGameOpen && !roomFocus,
+  );
   const waitingRoomKey = session && !activeGame
     ? rooms
       .filter((room) => room.viewer_is_seated && room.game_status === "not_started")
@@ -4892,6 +4904,9 @@ function HomeApp() {
   useEffect(() => {
     if (roomFocus) window.scrollTo({ top: 0, behavior: "smooth" });
   }, [roomFocus]);
+  useEffect(() => {
+    if (predictionFocus) window.scrollTo({ top: 0, behavior: "smooth" });
+  }, [predictionFocus]);
   useEffect(() => {
     if (!session) {
       invitationRequestId.current += 1;
@@ -5280,6 +5295,26 @@ function HomeApp() {
   function closeWaitingRoom() {
     setWaitingRoomId(null);
     window.setTimeout(() => scrollToSection("practice-rooms"), 0);
+  }
+
+  function openVirtualGames(event) {
+    event.preventDefault();
+    setVirtualGamesFocused(true);
+    window.history.replaceState(
+      {},
+      "",
+      `${window.location.pathname}${window.location.search}#predictions`,
+    );
+  }
+
+  function closeVirtualGames() {
+    setVirtualGamesFocused(false);
+    window.history.replaceState(
+      {},
+      "",
+      `${window.location.pathname}${window.location.search}`,
+    );
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   async function createRoom(e) {
@@ -5720,7 +5755,7 @@ function HomeApp() {
     .join("");
 
   return (
-    <div id="home" className={`page${showSelectedGameOptions && selectedGame ? " has-mobile-game-options" : ""}${activeGame || soloGameOpen ? " game-focus" : ""}${roomFocus ? " room-focus" : ""}`}>
+    <div id="home" className={`page${showSelectedGameOptions && selectedGame ? " has-mobile-game-options" : ""}${activeGame || soloGameOpen ? " game-focus" : ""}${roomFocus ? " room-focus" : ""}${predictionFocus ? " prediction-focus" : ""}`}>
       <ControllerNavigation />
       <nav className="site-nav">
         <span className="logo">Aus<b>Play</b></span>
@@ -5728,7 +5763,7 @@ function HomeApp() {
           <a className="nav-anchor" href="#home">Home</a>
           <a className="nav-anchor" href="#games">Games</a>
           <a className="nav-anchor" href="#practice-rooms">Practice Rooms</a>
-          <a className="nav-anchor" href="#predictions">Virtual Games</a>
+          <a className="nav-anchor" href="#predictions" onClick={openVirtualGames}>Virtual Games</a>
         </div>
         <div className="nav-links">
           {session ? (
@@ -5768,7 +5803,7 @@ function HomeApp() {
           <NavigationIcon name="play" />
           <small>Play</small>
         </button>
-        <a href="#predictions" aria-label="Virtual Games">
+        <a href="#predictions" aria-label="Virtual Games" onClick={openVirtualGames}>
           <NavigationIcon name="predict" />
           <small>Virtual</small>
         </a>
@@ -5781,6 +5816,48 @@ function HomeApp() {
       {toastMessage && (
         <div className="toast-notification" role="status" aria-live="polite" aria-atomic="true">
           {toastMessage}
+        </div>
+      )}
+      {session && roomInvitationsError && !roomInvitations[0] && (
+        <div className="room-invitation-toast error" role="alert" aria-live="assertive">
+          <div>
+            <strong>Room invitations could not be checked</strong>
+            <p>{roomInvitationsError}</p>
+          </div>
+          <ActionButton
+            className="link"
+            onClick={() => reloadInvitations().catch(() => {})}
+          >
+            Try again
+          </ActionButton>
+        </div>
+      )}
+      {session && roomInvitations[0] && (
+        <div className="room-invitation-toast" role="status" aria-live="polite">
+          <div>
+            <strong>Practice room invitation</strong>
+            <p>
+              @{roomInvitations[0].invited_by} invited you to
+              {" "}{roomInvitations[0].room_name}.
+              {roomInvitations.length > 1 && ` You have ${roomInvitations.length - 1} more.`}
+            </p>
+          </div>
+          <div className="room-invitation-toast-actions">
+            <ActionButton
+              className="btn"
+              onClick={() => acceptRoomInvite(roomInvitations[0])}
+              loading={busyInvitation === roomInvitations[0].id}
+              disabled={busyInvitation !== null && busyInvitation !== roomInvitations[0].id}
+            >
+              Join room
+            </ActionButton>
+            <ActionButton
+              className="link"
+              onClick={() => scrollToSection("practice-rooms")}
+            >
+              View invitations
+            </ActionButton>
+          </div>
         </div>
       )}
 
@@ -6034,6 +6111,8 @@ function HomeApp() {
         session={session}
         games={games}
         onLogin={() => setMode("signup")}
+        isFocused={predictionFocus}
+        onCloseFocus={closeVirtualGames}
       />
 
       <section className="rooms-section" id="practice-rooms">
