@@ -28,7 +28,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import httpx
 from pydantic import BaseModel, Field
-from sqlalchemy import case, delete, func, literal, select, tuple_, union_all, update
+from sqlalchemy import and_, case, delete, func, literal, select, tuple_, union_all, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, aliased
 
@@ -1657,8 +1657,18 @@ def get_current_solo_game(
     db: Session = Depends(get_db),
 ):
     _require_solo_game(game_id)
-    solo_session = db.scalar(
-        select(models.SoloGameSession)
+    current = db.execute(
+        select(
+            models.SoloGameSession,
+            func.coalesce(models.SoloGameProgress.highest_level, 1),
+        )
+        .outerjoin(
+            models.SoloGameProgress,
+            and_(
+                models.SoloGameProgress.user_id == user.id,
+                models.SoloGameProgress.game_id == game_id,
+            ),
+        )
         .where(
             models.SoloGameSession.user_id == user.id,
             models.SoloGameSession.game_id == game_id,
@@ -1666,12 +1676,21 @@ def get_current_solo_game(
         )
         .order_by(models.SoloGameSession.id.desc())
         .limit(1)
-    )
+    ).first()
+    if current:
+        solo_session, highest_level = current
+    else:
+        solo_session = None
+        highest_level = _solo_game_progress(user.id, game_id, db)["highest_level"]
     return {
         "session": (
             _solo_game_response(solo_session, user) if solo_session else None
         ),
-        "progress": _solo_game_progress(user.id, game_id, db),
+        "progress": {
+            "game_id": game_id,
+            "highest_level": highest_level,
+            "max_level": solo_games.MAX_LEVEL,
+        },
     }
 
 

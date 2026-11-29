@@ -39,6 +39,7 @@ const GAME_ARTWORK = {
 };
 
 const RESUME_CONTEXT_PREFIX = "ausplay.resume.";
+const GAME_STATE_CACHE_PREFIX = "ausplay.game-state.";
 const SOLO_DRAUGHTS_STATE_PREFIX = "ausplay.solo-draughts.";
 const RESUMABLE_SOLO_GAME_IDS = new Set([
   "chess",
@@ -80,6 +81,62 @@ function readResumeContext(username) {
 
 function clearResumeContext(username) {
   if (username) window.sessionStorage.removeItem(resumeContextKey(username));
+}
+
+function roomGameCacheKey(username, roomId) {
+  return `${GAME_STATE_CACHE_PREFIX}${username.toLowerCase()}.room.${roomId}`;
+}
+
+function soloGameCacheKey(username, gameId) {
+  return `${GAME_STATE_CACHE_PREFIX}${username.toLowerCase()}.solo.${gameId}`;
+}
+
+function readCachedGame(key, isValid) {
+  const serialized = window.sessionStorage.getItem(key);
+  if (!serialized) return null;
+  try {
+    const game = JSON.parse(serialized);
+    if (game && typeof game === "object" && isValid(game)) return game;
+  } catch {
+    window.sessionStorage.removeItem(key);
+    return null;
+  }
+  window.sessionStorage.removeItem(key);
+  return null;
+}
+
+function readCachedRoomGame(username, roomId) {
+  return readCachedGame(
+    roomGameCacheKey(username, roomId),
+    (game) => game.room_id === roomId,
+  );
+}
+
+function saveCachedRoomGame(username, game) {
+  if (Number.isSafeInteger(game?.room_id)) {
+    window.sessionStorage.setItem(
+      roomGameCacheKey(username, game.room_id),
+      JSON.stringify(game),
+    );
+  }
+}
+
+function readCachedSoloGame(username, gameId) {
+  return readCachedGame(
+    soloGameCacheKey(username, gameId),
+    (game) => game.solo === true
+      && game.game_id === gameId
+      && Number.isSafeInteger(game.solo_session_id),
+  );
+}
+
+function saveCachedSoloGame(username, gameId, game) {
+  if (game?.solo === true && game.game_id === gameId) {
+    window.sessionStorage.setItem(
+      soloGameCacheKey(username, gameId),
+      JSON.stringify(game),
+    );
+  }
 }
 
 function soloDraughtsStateKey(username) {
@@ -2973,6 +3030,7 @@ const WHOT_ACTION_LABELS = {
   14: "General market",
   20: "Change suit",
 };
+const WHOT_HAND_PAGE_SIZE = 6;
 
 function WhotSuitSymbol({ suit, style }) {
   let shape;
@@ -3051,6 +3109,10 @@ function WhotCardFace({ number, suit }) {
 function WhotBoard({ game, onPlay, onDraw, actionPending }) {
   const { state, legal_moves: legalMoves, viewer, players, can_draw: canDraw } = game;
   const [chosenSuit, setChosenSuit] = useState("circle");
+  const [handPage, setHandPage] = useState(0);
+  const viewerHand = state.players.find((player) => player.user_id === viewer.user_id)?.hand || [];
+  const handPageCount = Math.ceil(viewerHand.length / WHOT_HAND_PAGE_SIZE);
+  const visibleHandPage = Math.min(handPage, Math.max(0, handPageCount - 1));
   const hasPlayableWhot = state.players
     .find((player) => player.user_id === viewer.user_id)
     ?.hand.some((card) => card.number === 20 && legalMoves.includes(card.id));
@@ -3130,22 +3192,54 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
             </strong>
             <span>{player.card_count} cards</span>
             {player.user_id === viewer.user_id && (
-              <div className="whot-hand" aria-label="Your hand">
-                {player.hand.map((card) => {
-                  const playable = viewer.is_turn && legalMoves.includes(card.id);
-                  return (
+              <>
+                <div className="whot-hand" aria-label="Your hand">
+                  {player.hand
+                    .slice(
+                      visibleHandPage * WHOT_HAND_PAGE_SIZE,
+                      (visibleHandPage + 1) * WHOT_HAND_PAGE_SIZE,
+                    )
+                    .map((card) => {
+                      const playable = viewer.is_turn && legalMoves.includes(card.id);
+                      return (
+                        <ActionButton
+                          className={`whot-card ${card.suit || "whot-wild"}${playable ? " playable" : ""}`}
+                          key={card.id}
+                          disabled={!playable || actionPending}
+                          onClick={() => onPlay(card.id, card.number === 20 ? chosenSuit : undefined)}
+                          aria-label={`${card.suit ? WHOT_SUIT_NAMES[card.suit] : "Whot"} ${card.number}${WHOT_ACTION_LABELS[card.number] ? `, ${WHOT_ACTION_LABELS[card.number]}` : ""}`}
+                        >
+                          <WhotCardFace number={card.number} suit={card.suit} />
+                        </ActionButton>
+                      );
+                    })}
+                </div>
+                {player.hand.length > WHOT_HAND_PAGE_SIZE && (
+                  <nav className="whot-pagination" aria-label="Your hand pages">
                     <ActionButton
-                      className={`whot-card ${card.suit || "whot-wild"}${playable ? " playable" : ""}`}
-                      key={card.id}
-                      disabled={!playable || actionPending}
-                      onClick={() => onPlay(card.id, card.number === 20 ? chosenSuit : undefined)}
-                      aria-label={`${card.suit ? WHOT_SUIT_NAMES[card.suit] : "Whot"} ${card.number}${WHOT_ACTION_LABELS[card.number] ? `, ${WHOT_ACTION_LABELS[card.number]}` : ""}`}
+                      className="link"
+                      onClick={() => setHandPage((page) => Math.max(0, visibleHandPage - 1))}
+                      disabled={visibleHandPage === 0}
+                      aria-label="Show previous six cards"
                     >
-                      <WhotCardFace number={card.number} suit={card.suit} />
+                      Previous
                     </ActionButton>
-                  );
-                })}
-              </div>
+                    <span>
+                      Page {visibleHandPage + 1}
+                      {" of "}
+                      {handPageCount}
+                    </span>
+                    <ActionButton
+                      className="link"
+                      onClick={() => setHandPage((page) => Math.min(handPageCount - 1, page + 1))}
+                      disabled={visibleHandPage >= handPageCount - 1}
+                      aria-label="Show next six cards"
+                    >
+                      Next
+                    </ActionButton>
+                  </nav>
+                )}
+              </>
             )}
           </div>
         ))}
@@ -3590,10 +3684,11 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
 }
 
 function SoloGame({ token, gameId, username, rulebook, onClose }) {
-  const [game, setGame] = useState(null);
+  const [initialGame] = useState(() => readCachedSoloGame(username, gameId));
+  const [game, setGame] = useState(initialGame);
   const [level, setLevel] = useState(1);
   const [highestLevel, setHighestLevel] = useState(1);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialGame);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [selectedSquare, setSelectedSquare] = useState(null);
@@ -3608,7 +3703,8 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
 
   useEffect(() => {
     let stopped = false;
-    setLoading(true);
+    if (!game) setLoading(true);
+    setPending(Boolean(game));
     setError("");
     api.getCurrentSoloGame(token, gameId)
       .then(({ session: current, progress }) => {
@@ -3616,17 +3712,27 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
         setHighestLevel(progress.highest_level);
         setLevel(current?.status === "active" ? current.level : progress.highest_level);
         setGame(current);
+        if (!current) {
+          window.sessionStorage.removeItem(soloGameCacheKey(username, gameId));
+        }
       })
       .catch((err) => {
         if (!stopped) setError(err.message);
       })
       .finally(() => {
-        if (!stopped) setLoading(false);
+        if (!stopped) {
+          setLoading(false);
+          setPending(false);
+        }
       });
     return () => {
       stopped = true;
     };
   }, [token, gameId, loadAttempt]);
+
+  useEffect(() => {
+    saveCachedSoloGame(username, gameId, game);
+  }, [game, gameId, username]);
 
   async function startGame(selectedLevel = level) {
     setPending(true);
@@ -4416,6 +4522,11 @@ function HomeApp() {
     }
 
     let stopped = false;
+    const cachedGame = readCachedRoomGame(username, resumeContext.roomId);
+    if (cachedGame) {
+      setActiveGame(cachedGame);
+      setGameActionPending(true);
+    }
     const isCurrentRoomContext = () => {
       const currentContext = readResumeContext(username);
       return currentContext?.kind === "room" && currentContext.roomId === resumeContext.roomId;
@@ -4431,6 +4542,9 @@ function HomeApp() {
         if (!stopped && isCurrentRoomContext()) {
           setNotice(`Could not resume your game: ${err.message}`);
         }
+      })
+      .finally(() => {
+        if (!stopped) setGameActionPending(false);
       });
     return () => {
       stopped = true;
@@ -4469,6 +4583,9 @@ function HomeApp() {
     }, 0);
     return () => window.clearTimeout(timer);
   }, [activeGame?.room_id]);
+  useEffect(() => {
+    if (session?.username) saveCachedRoomGame(session.username, activeGame);
+  }, [activeGame, session?.username]);
   useEffect(() => {
     api.getRulebooks().then(setRulebooks).catch((err) => setNotice(err.message));
   }, []);
@@ -4764,6 +4881,9 @@ function HomeApp() {
 
   async function openGame(room) {
     setNotice("");
+    const cachedGame = readCachedRoomGame(session.username, room.id);
+    if (cachedGame) setActiveGame(cachedGame);
+    setGameActionPending(true);
     try {
       const game = await api.getPracticeGame(session.token, room.id);
       saveResumeContext(session.username, { kind: "room", roomId: room.id });
@@ -4771,6 +4891,8 @@ function HomeApp() {
       setSelectedSquare(null);
     } catch (err) {
       setNotice(err.message);
+    } finally {
+      setGameActionPending(false);
     }
   }
 
@@ -5363,6 +5485,7 @@ function HomeApp() {
           />
         ) : (
           <SoloGame
+            key={`${session.username}:${soloGameId}`}
             token={session.token}
             gameId={soloGameId}
             username={session.username}
