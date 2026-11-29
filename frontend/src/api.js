@@ -3,18 +3,40 @@ const DEFAULT_API_URL = import.meta.env.PROD
   : `http://${window.location.hostname}:8000`;
 const BASE = (import.meta.env.VITE_API_URL || DEFAULT_API_URL).replace(/\/+$/, "");
 const WS_BASE = BASE.replace(/^http/, "ws");
+const REQUEST_TIMEOUT_MS = 45000;
 
 async function request(path, options = {}, token) {
   const headers = {
     ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
-  const res = await fetch(BASE + path, {
-    ...options,
-    credentials: "include",
-    headers: { ...headers, ...options.headers },
-  });
-  const data = await res.json().catch(() => ({}));
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  let res;
+  let data;
+  try {
+    res = await fetch(BASE + path, {
+      ...options,
+      credentials: "include",
+      headers: { ...headers, ...options.headers },
+      signal: options.signal || controller.signal,
+    });
+    data = await res.json().catch((error) => {
+      if (controller.signal.aborted) throw error;
+      if (res.status === 204) return {};
+      throw new Error("The server returned an invalid response. Please try again.");
+    });
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error("The server took too long to respond. Please try again.");
+    }
+    if (error instanceof TypeError) {
+      throw new Error("Could not reach the server. Check your connection and try again.");
+    }
+    throw error;
+  } finally {
+    window.clearTimeout(timeout);
+  }
   if (!res.ok) {
     const detail = Array.isArray(data.detail)
       ? data.detail.map((issue) => {

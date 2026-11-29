@@ -256,8 +256,15 @@ function AuthForm({ mode, onDone, onModeChange }) {
         </label>
       )}
       {error && <p className="error">{error}</p>}
+      {submitting && (
+        <p className="auth-request-status" role="status">
+          Connecting to the server. It can take a little longer while the service starts.
+        </p>
+      )}
       <ActionButton className="btn" type="submit" loading={submitting}>
-        {mode === "signup" ? "Sign up" : "Log in"}
+        {submitting
+          ? mode === "signup" ? "Creating account..." : "Logging in..."
+          : mode === "signup" ? "Sign up" : "Log in"}
       </ActionButton>
       <p className="login-prompt">
         {mode === "signup" ? "Already have an account? " : "Don't have an account? "}
@@ -4070,11 +4077,10 @@ function PasswordResetPage({ token }) {
 
 function HomeApp() {
   const [session, setSession] = useState(null); // { token, username }
-  const [authReady, setAuthReady] = useState(false);
   const [mode, setMode] = useState(
     () => new URLSearchParams(window.location.search).get("login") === "1" ? "login" : null,
   ); // "signup" | "login" | null
-  const [pendingPlayChoice, setPendingPlayChoice] = useState(null);
+  const [toastMessage, setToastMessage] = useState("");
   const [profileOpen, setProfileOpen] = useState(false);
   const [profileSummary, setProfileSummary] = useState(null);
   const [profileSummaryLoading, setProfileSummaryLoading] = useState(false);
@@ -4099,6 +4105,7 @@ function HomeApp() {
   const [soloGameId, setSoloGameId] = useState("draughts");
   const [startSoloAfterAuth, setStartSoloAfterAuth] = useState(false);
   const [startRoomsAfterAuth, setStartRoomsAfterAuth] = useState(false);
+  const authRedirectTimer = useRef(null);
   const [selectedSquare, setSelectedSquare] = useState(null);
   const [draughtsBoardRotated, setDraughtsBoardRotated] = useState(false);
   const [notice, setNotice] = useState("");
@@ -4139,28 +4146,31 @@ function HomeApp() {
         if (!stopped && err.status !== 401) {
           setNotice(`Could not restore your session: ${err.message}`);
         }
-      })
-      .finally(() => {
-        if (!stopped) setAuthReady(true);
       });
     return () => {
       stopped = true;
     };
   }, []);
   useEffect(() => {
-    if (!authReady || !pendingPlayChoice) return;
-    setPendingPlayChoice(null);
-    if (!session) {
-      if (pendingPlayChoice.kind === "solo") setStartSoloAfterAuth(true);
-      if (pendingPlayChoice.kind === "others") setStartRoomsAfterAuth(true);
-      setMode("signup");
-    } else if (pendingPlayChoice.kind === "solo") {
-      setSoloGameId(pendingPlayChoice.gameId);
-      setSoloGameOpen(true);
-    } else {
-      document.getElementById("practice-rooms")?.scrollIntoView({ behavior: "smooth" });
+    if (!session) return;
+    if (authRedirectTimer.current !== null) {
+      window.clearTimeout(authRedirectTimer.current);
+      authRedirectTimer.current = null;
     }
-  }, [authReady, pendingPlayChoice, session]);
+    setToastMessage("");
+    if (startSoloAfterAuth) {
+      setStartSoloAfterAuth(false);
+      setSoloGameOpen(true);
+    } else if (startRoomsAfterAuth) {
+      setStartRoomsAfterAuth(false);
+      window.setTimeout(() => scrollToSection("practice-rooms"), 0);
+    }
+  }, [session, startSoloAfterAuth, startRoomsAfterAuth]);
+  useEffect(() => () => {
+    if (authRedirectTimer.current !== null) {
+      window.clearTimeout(authRedirectTimer.current);
+    }
+  }, []);
   useEffect(() => {
     if (soloGameOpen) {
       document.getElementById("solo-practice")?.scrollIntoView({ behavior: "smooth" });
@@ -4690,6 +4700,26 @@ function HomeApp() {
     document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth" });
   }
 
+  function requestAuthenticationForPlay(kind) {
+    setStartSoloAfterAuth(kind === "solo");
+    setStartRoomsAfterAuth(kind === "others");
+    setToastMessage("Please log in or create an account to play.");
+    if (authRedirectTimer.current !== null) {
+      window.clearTimeout(authRedirectTimer.current);
+    }
+    authRedirectTimer.current = window.setTimeout(() => {
+      authRedirectTimer.current = null;
+      setToastMessage("");
+      setMode((currentMode) => currentMode || "signup");
+      window.setTimeout(() => {
+        document.querySelector(".auth")?.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
+      }, 0);
+    }, 1800);
+  }
+
   function openProfile() {
     if (!session) {
       setMode("login");
@@ -4712,22 +4742,15 @@ function HomeApp() {
     setNotice(
       session
         ? `${game.name} selected. Create a room or join an open room below.`
-        : `Sign up or log in to play ${game.name}.`,
+        : "",
     );
-    if (!session && authReady) {
-      setMode("signup");
-    }
+    if (!session) requestAuthenticationForPlay();
   }
 
   function playSelectedGameWithOthers() {
     setShowSelectedGameOptions(false);
-    if (!authReady) {
-      setPendingPlayChoice({ kind: "others" });
-      return;
-    }
     if (!session) {
-      setStartRoomsAfterAuth(true);
-      setMode("signup");
+      requestAuthenticationForPlay("others");
       return;
     }
     scrollToSection("practice-rooms");
@@ -4736,13 +4759,8 @@ function HomeApp() {
   function openSoloGame(selectedGameId) {
     setShowSelectedGameOptions(false);
     setSoloGameId(selectedGameId);
-    if (!authReady) {
-      setPendingPlayChoice({ kind: "solo", gameId: selectedGameId });
-      return;
-    }
     if (!session) {
-      setStartSoloAfterAuth(true);
-      setMode("signup");
+      requestAuthenticationForPlay("solo");
       return;
     }
     setSoloGameOpen(true);
@@ -4843,6 +4861,12 @@ function HomeApp() {
         </button>
       </nav>
 
+      {toastMessage && (
+        <div className="toast-notification" role="status" aria-live="polite" aria-atomic="true">
+          {toastMessage}
+        </div>
+      )}
+
       {mode && !session ? (
         <AuthForm
           mode={mode}
@@ -4853,14 +4877,6 @@ function HomeApp() {
               setNotice("Account created. Check your email to verify it and enable account recovery.");
             } else if (mode === "signup") {
               setNotice("Account created. Add or verify an email in your profile later to enable account recovery.");
-            }
-            if (startSoloAfterAuth) {
-              setStartSoloAfterAuth(false);
-              setSoloGameOpen(true);
-            }
-            if (startRoomsAfterAuth) {
-              setStartRoomsAfterAuth(false);
-              window.setTimeout(() => scrollToSection("practice-rooms"), 0);
             }
           }}
           onModeChange={setMode}
