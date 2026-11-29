@@ -305,6 +305,8 @@ textarea { width:100%; min-height:96px; resize:vertical; border-radius:8px; bord
 .turn-indicator.finished { background:#647482; box-shadow:none; }
 @keyframes turn-indicator-pulse { 50% { opacity:.35; box-shadow:0 0 0 5px #73c78c12; } }
 @keyframes turn-indicator-waiting { 50% { opacity:.45; } }
+.draughts-capture-hint { margin:0; padding:8px 10px; border-left:3px solid #e6ca6c; border-radius:4px; background:#e6ca6c12; color:var(--muted); font-size:13px; line-height:1.4; }
+.draughts-capture-hint strong { color:var(--text); }
 .ludo-player-heading h3,.whot-player > strong { display:flex; align-items:center; gap:6px; }
 .golf-layout { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(240px,1fr); gap:24px; align-items:start; }
 .golf-scorecard-wrap { min-width:0; }
@@ -336,6 +338,9 @@ textarea { width:100%; min-height:96px; resize:vertical; border-radius:8px; bord
 .square:disabled { cursor:default; }
 .square.selected { box-shadow:inset 0 0 0 4px var(--accent); }
 .square.target { box-shadow:inset 0 0 0 4px var(--success); }
+.square.mandatory-capture-source:not(.selected) { box-shadow:inset 0 0 0 2px #f3d16f78; }
+.square.mandatory-capture-source .piece { outline:2px solid #f3d16fa6; outline-offset:2px; box-shadow:0 0 0 4px #f3d16f30; animation:mandatory-capture-pulse 1.8s ease-in-out infinite; }
+@keyframes mandatory-capture-pulse { 50% { box-shadow:0 0 0 6px #f3d16f14; } }
 .piece { display:grid; place-items:center; width:82%; height:82%; border-radius:50%; font-weight:700; }
 .red-piece { background:#e06a5f; border:3px solid #9a403b; }
 .black-piece { background:#17222e; border:3px solid #0b1118; }
@@ -579,6 +584,6 @@ footer { border-top:1px solid var(--border); padding:32px 0 48px; color:var(--mu
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior:auto; }
-  .turn-indicator.active,.turn-indicator.waiting,.chat-bell.has-unread svg { animation:none; }
+  .turn-indicator.active,.turn-indicator.waiting,.square.mandatory-capture-source .piece,.chat-bell.has-unread svg { animation:none; }
   *,*::before,*::after { scroll-behavior:auto !important; transition-duration:.01ms !important; animation-duration:.01ms !important; animation-iteration-count:1 !important; }
 }

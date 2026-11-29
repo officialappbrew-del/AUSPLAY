@@ -3018,6 +3018,15 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
   const [round, setRound] = useState(0);
   const recordedRound = useRef(null);
   const legalMoves = legalSoloDraughtsMoves(game, "player");
+  const captureMoves = legalMoves.filter((move) => move.capture_x != null);
+  const hasMandatoryCapture = game.turn === "player"
+    && game.status === "active"
+    && captureMoves.length > 0;
+  const captureSourceKeys = new Set(
+    captureMoves.map((move) => `${move.from_x},${move.from_y}`),
+  );
+  const selectedCaptureSource = selectedSquare
+    && captureSourceKeys.has(`${selectedSquare.x},${selectedSquare.y}`);
   const boardRows = orientBoard180(game.board, boardRotated);
 
   useEffect(() => {
@@ -3276,6 +3285,16 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
             gameActive={game.status === "active"}
             turnStartedAt={soloTurnStartedAt}
           />
+          {hasMandatoryCapture && (
+            <p className="draughts-capture-hint" role="status">
+              <strong>Capture required.</strong>{" "}
+              {selectedCaptureSource
+                ? "Choose a highlighted landing square."
+                : game.forcedPiece
+                  ? "Continue capturing with the highlighted piece."
+                  : "Select a highlighted piece, then jump an opponent."}
+            </p>
+          )}
           <div className="draughts-board" aria-label="Solo Draughts board">
             {boardRows.flatMap((row, displayY) =>
               row.map((piece, displayX) => {
@@ -3291,11 +3310,12 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
                 );
                 const shade = (x + y) % 2 === 1 ? "dark" : "light";
                 const owner = piece === "." ? "Empty" : piece.toLowerCase() === "r" ? "Your" : "System";
+                const isCaptureSource = hasMandatoryCapture && captureSourceKeys.has(`${x},${y}`);
                 return (
                   <ActionButton
-                    className={`square ${shade}${isSelected ? " selected" : ""}${isTarget ? " target" : ""}`}
+                    className={`square ${shade}${isSelected ? " selected" : ""}${isTarget ? " target" : ""}${isCaptureSource ? " mandatory-capture-source" : ""}`}
                     key={`${x}-${y}`}
-                    aria-label={`${owner} square ${x + 1}, ${y + 1}`}
+                    aria-label={`${owner} square ${x + 1}, ${y + 1}${isCaptureSource ? " — capture required" : ""}`}
                     onClick={() => chooseSquare(x, y)}
                     disabled={
                       !progressLoaded
@@ -4692,6 +4712,20 @@ function HomeApp() {
   const activeGameName = activeGame
     ? games.find((game) => game.id === activeGame.game_id)?.name || activeGame.game_id
     : "";
+  const draughtsCaptureMoves = activeGame?.game_id === "draughts"
+    ? activeGame.legal_moves.filter((move) => move.capture_x != null)
+    : [];
+  const hasMandatoryDraughtsCapture = Boolean(
+    activeGame?.game_id === "draughts"
+    && activeGame.status === "active"
+    && activeGame.viewer.is_turn
+    && draughtsCaptureMoves.length,
+  );
+  const draughtsCaptureSourceKeys = new Set(
+    draughtsCaptureMoves.map((move) => `${move.from_x},${move.from_y}`),
+  );
+  const selectedDraughtsCaptureSource = selectedSquare
+    && draughtsCaptureSourceKeys.has(`${selectedSquare.x},${selectedSquare.y}`);
 
   function scrollToSection(sectionId) {
     document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth" });
@@ -5440,6 +5474,16 @@ function HomeApp() {
                 gameActive={activeGame.state.status === "active"}
                 turnStartedAt={activeGame.turn_started_at}
               />
+              {hasMandatoryDraughtsCapture && (
+                <p className="draughts-capture-hint" role="status">
+                  <strong>Capture required.</strong>{" "}
+                  {selectedDraughtsCaptureSource
+                    ? "Choose a highlighted landing square."
+                    : activeGame.state.forced_piece
+                      ? "Continue capturing with the highlighted piece."
+                      : "Select a highlighted piece, then jump an opponent."}
+                </p>
+              )}
               <div className="draughts-board" aria-label="Draughts board">
                 {orientBoard180(activeGame.state.board, draughtsBoardRotated)
                   .flatMap((row, displayY) => row.map((piece, displayX) => {
@@ -5454,11 +5498,13 @@ function HomeApp() {
                         move.to_y === y
                     );
                     const shade = (x + y) % 2 === 1 ? "dark" : "light";
+                    const isCaptureSource = hasMandatoryDraughtsCapture
+                      && draughtsCaptureSourceKeys.has(`${x},${y}`);
                     return (
                       <ActionButton
-                        className={`square ${shade}${isSelected ? " selected" : ""}${isTarget ? " target" : ""}`}
+                        className={`square ${shade}${isSelected ? " selected" : ""}${isTarget ? " target" : ""}${isCaptureSource ? " mandatory-capture-source" : ""}`}
                         key={`${x}-${y}`}
-                        aria-label={`${piece === "." ? "Empty" : piece === "r" || piece === "R" ? "Red" : "Black"} square ${x + 1}, ${y + 1}`}
+                        aria-label={`${piece === "." ? "Empty" : piece === "r" || piece === "R" ? "Red" : "Black"} square ${x + 1}, ${y + 1}${isCaptureSource ? " — capture required" : ""}`}
                         onClick={() => chooseSquare(x, y)}
                         loading={pendingSquare?.x === x && pendingSquare?.y === y}
                         disabled={gameActionPending || !activeGame.viewer.is_turn || activeGame.status !== "active"}
