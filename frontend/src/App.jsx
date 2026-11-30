@@ -4333,7 +4333,9 @@ function WhotCardFace({ number, suit }) {
 
 function WhotBoard({ game, onPlay, onDraw, actionPending }) {
   const { state, legal_moves: legalMoves, viewer, players, can_draw: canDraw } = game;
-  const [chosenSuit, setChosenSuit] = useState("circle");
+  const [chosenSuit, setChosenSuit] = useState("");
+  const [pendingWhotCardId, setPendingWhotCardId] = useState(null);
+  const whotChoiceDialogRef = useRef(null);
   const [handPage, setHandPage] = useState(0);
   const viewerPlayer = state.players.find((player) => player.user_id === viewer.user_id);
   const viewerHand = viewerPlayer?.hand || [];
@@ -4342,9 +4344,12 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
   useEffect(() => {
     setHandPage((page) => Math.min(page, Math.max(0, handPageCount - 1)));
   }, [handPageCount]);
-  const hasPlayableWhot = viewerHand.some(
-    (card) => card.number === 20 && legalMoves.includes(card.id),
-  );
+  useEffect(() => {
+    const dialog = whotChoiceDialogRef.current;
+    if (!dialog) return;
+    if (pendingWhotCardId && !dialog.open) dialog.showModal();
+    else if (!pendingWhotCardId && dialog.open) dialog.close();
+  }, [pendingWhotCardId]);
   const activePlayerName = players[state.turn_user_id];
   const resultMessage = state.last_result === "general_market"
     ? "Everyone drew."
@@ -4386,16 +4391,6 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
             </div>
             <div className="whot-table-controls">
               {resultMessage && <p className="whot-result" role="status">{resultMessage}</p>}
-              {hasPlayableWhot && (
-                <label className="whot-suit-picker">
-                  Next suit
-                  <select value={chosenSuit} onChange={(event) => setChosenSuit(event.target.value)}>
-                    {["circle", "triangle", "cross", "square", "star"].map((suit) => (
-                      <option key={suit} value={suit}>{WHOT_SUIT_NAMES[suit]}</option>
-                    ))}
-                  </select>
-                </label>
-              )}
               {canDraw && (
                 <ActionButton
                   className="btn whot-draw-button"
@@ -4461,8 +4456,15 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
                       className={`whot-card ${card.suit || "whot-wild"}${playable ? " playable" : ""}`}
                       key={card.id}
                       disabled={!playable || actionPending}
-                      onClick={() => onPlay(card.id, card.number === 20 ? chosenSuit : undefined)}
-                      aria-label={`${card.suit ? WHOT_SUIT_NAMES[card.suit] : "Whot"} ${card.number}${WHOT_ACTION_LABELS[card.number] ? `, ${WHOT_ACTION_LABELS[card.number]}` : ""}`}
+                      onClick={() => {
+                        if (card.number === 20) {
+                          setChosenSuit("");
+                          setPendingWhotCardId(card.id);
+                          return;
+                        }
+                        onPlay(card.id);
+                      }}
+                      aria-label={`${card.suit ? WHOT_SUIT_NAMES[card.suit] : "Whot"} ${card.number}${card.number === 20 ? ", choose a suit for your opponent" : WHOT_ACTION_LABELS[card.number] ? `, ${WHOT_ACTION_LABELS[card.number]}` : ""}`}
                     >
                       <WhotCardFace number={card.number} suit={card.suit} />
                     </ActionButton>
@@ -4488,6 +4490,55 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
           </div>
         ))}
       </div>
+      <dialog
+        className="game-help-dialog"
+        ref={whotChoiceDialogRef}
+        aria-labelledby="whot-suit-dialog-title"
+        onCancel={(event) => {
+          event.preventDefault();
+          setPendingWhotCardId(null);
+        }}
+        onClose={() => setPendingWhotCardId(null)}
+      >
+        <h2 id="whot-suit-dialog-title">Play WHOT 20</h2>
+        <p className="game-help-content">Which suit do you need your opponent to play?</p>
+        <label className="whot-suit-picker">
+          Choose a suit
+          <select
+            autoFocus
+            value={chosenSuit}
+            onChange={(event) => setChosenSuit(event.target.value)}
+          >
+            <option value="">Select a suit</option>
+            {["circle", "triangle", "cross", "square", "star"].map((suit) => (
+              <option key={suit} value={suit}>{WHOT_SUIT_NAMES[suit]}</option>
+            ))}
+          </select>
+        </label>
+        <div className="game-help-actions">
+          <ActionButton
+            className="btn-secondary"
+            type="button"
+            onClick={() => setPendingWhotCardId(null)}
+            disabled={actionPending}
+          >
+            Cancel
+          </ActionButton>
+          <ActionButton
+            className="btn"
+            type="button"
+            onClick={() => {
+              if (!pendingWhotCardId || !chosenSuit) return;
+              const cardId = pendingWhotCardId;
+              setPendingWhotCardId(null);
+              onPlay(cardId, chosenSuit);
+            }}
+            disabled={!pendingWhotCardId || !chosenSuit || actionPending}
+          >
+            Play WHOT 20
+          </ActionButton>
+        </div>
+      </dialog>
     </div>
   );
 }
