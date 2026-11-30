@@ -4262,12 +4262,8 @@ const WHOT_SUIT_NAMES = {
 };
 
 const WHOT_ACTION_LABELS = {
-  1: "Hold on",
   2: "Pick two",
   5: "Pick three",
-  8: "Suspension",
-  14: "General market",
-  20: "Change suit",
 };
 const WHOT_HAND_PAGE_SIZE = 12;
 
@@ -4314,7 +4310,7 @@ function WhotSuitSymbol({ suit, style }) {
 function WhotCardFace({ number, suit }) {
   const caption = number === 20
     ? "Whot"
-    : number === 8
+    : number === 1 || number === 8 || number === 14
       ? ""
       : WHOT_ACTION_LABELS[number] || WHOT_SUIT_NAMES[suit];
   return (
