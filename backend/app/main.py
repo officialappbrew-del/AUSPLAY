@@ -30,7 +30,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import httpx
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, case, delete, event, func, insert, literal, or_, select, tuple_, union_all, update
+from sqlalchemy import and_, case, delete, event, exists, func, insert, literal, or_, select, tuple_, union_all, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, aliased
 
@@ -224,6 +224,20 @@ class PracticeRoomInvitationCreate(BaseModel):
 class VirtualBetSubmission(BaseModel):
     outcome_key: str = Field(min_length=1, max_length=16)
     stake_kobo: int = Field(ge=0, le=50_000_000)
+
+
+class VirtualAccumulatorSelectionSubmission(BaseModel):
+    round_id: int = Field(gt=0)
+    outcome_key: str = Field(min_length=1, max_length=16)
+
+
+class VirtualAccumulatorSubmission(BaseModel):
+    stake_kobo: int = Field(ge=100, le=50_000_000)
+    request_key: str = Field(min_length=16, max_length=48)
+    selections: list[VirtualAccumulatorSelectionSubmission] = Field(
+        min_length=1,
+        max_length=150,
+    )
 
 
 class AdminWalletTopUpRequest(BaseModel):
@@ -2739,6 +2753,15 @@ def _round_odds(records: list[dict], source: dict) -> tuple[dict[str, int], int]
     return odds, len(history)
 
 
+def _generated_round_odds(participant_count: int) -> dict[str, int]:
+    odds_milli = (participant_count + 1) * 1000
+    outcomes = [
+        *[f"player_{index}" for index in range(1, participant_count + 1)],
+        "draw",
+    ]
+    return {outcome: odds_milli for outcome in outcomes}
+
+
 def _settle_virtual_round(
     db: Session,
     virtual_round: models.VirtualRound,
@@ -2810,6 +2833,90 @@ def _settle_virtual_round(
     virtual_round.settled_at = now
 
 
+def _settle_virtual_accumulators_for_rounds(
+    db: Session,
+    round_ids: list[int],
+) -> None:
+    if not round_ids:
+        return
+    accumulator_ids = db.scalars(
+        select(models.VirtualAccumulatorSelection.accumulator_id)
+        .where(models.VirtualAccumulatorSelection.round_id.in_(round_ids))
+        .distinct()
+    ).all()
+    if not accumulator_ids:
+        return
+    accumulators = db.scalars(
+        select(models.VirtualAccumulator)
+        .where(
+            models.VirtualAccumulator.id.in_(accumulator_ids),
+            models.VirtualAccumulator.status == "pending",
+        )
+        .order_by(models.VirtualAccumulator.id)
+        .with_for_update()
+    ).all()
+    if not accumulators:
+        return
+    selections = db.execute(
+        select(models.VirtualAccumulatorSelection, models.VirtualRound)
+        .join(
+            models.VirtualRound,
+            models.VirtualRound.id == models.VirtualAccumulatorSelection.round_id,
+        )
+        .where(
+            models.VirtualAccumulatorSelection.accumulator_id.in_(
+                [accumulator.id for accumulator in accumulators]
+            )
+        )
+        .order_by(
+            models.VirtualAccumulatorSelection.accumulator_id,
+            models.VirtualAccumulatorSelection.round_id,
+        )
+    ).all()
+    selections_by_accumulator: dict[
+        int, list[tuple[models.VirtualAccumulatorSelection, models.VirtualRound]]
+    ] = {}
+    for selection, round_row in selections:
+        selections_by_accumulator.setdefault(selection.accumulator_id, []).append(
+            (selection, round_row)
+        )
+    now = models.now()
+    for accumulator in accumulators:
+        accumulator_selections = selections_by_accumulator.get(accumulator.id, [])
+        if not accumulator_selections or any(
+            round_row.status != "settled"
+            for _, round_row in accumulator_selections
+        ):
+            continue
+
+        won = all(
+            selection.outcome_key == round_row.outcome_key
+            for selection, round_row in accumulator_selections
+        )
+        payout = accumulator.potential_payout_kobo if won else 0
+        accumulator.payout_kobo = payout
+        accumulator.status = "won" if won else "lost"
+        accumulator.settled_at = now
+        db.add(
+            models.LedgerEntry(
+                user_id=accumulator.user_id,
+                account="locked",
+                amount=-accumulator.stake_kobo,
+                ref=f"virtual-accumulator:{accumulator.id}:settlement",
+            )
+        )
+        if payout:
+            db.add(
+                models.LedgerEntry(
+                    user_id=accumulator.user_id,
+                    account="available",
+                    amount=payout,
+                    ref=f"virtual-accumulator:{accumulator.id}:payout",
+                )
+            )
+    db.flush()
+
+
 def _prune_settled_demo_rounds(db: Session, game_ids: str | set[str]) -> None:
     if isinstance(game_ids, str):
         game_ids = {game_ids}
@@ -2836,7 +2943,12 @@ def _prune_settled_demo_rounds(db: Session, game_ids: str | set[str]) -> None:
     )
     expired_round_ids = (
         select(ranked_rounds.c.id)
-        .where(ranked_rounds.c.position > VIRTUAL_SET_COUNT)
+        .where(
+            ranked_rounds.c.position > VIRTUAL_SET_COUNT,
+            ~exists().where(
+                models.VirtualAccumulatorSelection.round_id == ranked_rounds.c.id
+            ),
+        )
     )
     db.execute(
         delete(models.VirtualBet).where(
@@ -2942,6 +3054,11 @@ def _open_or_rotate_virtual_round(
             + timedelta(seconds=VIRTUAL_SIMULATION_SECONDS)
         )
         if simulation_ends_at > _as_utc(models.now()):
+            if virtual_round.is_demo and not any(
+                odds_milli > 0
+                for odds_milli in (virtual_round.odds or {}).values()
+            ):
+                virtual_round.odds = _generated_round_odds(participant_count)
             return virtual_round
         _settle_virtual_round(db, virtual_round)
         if not virtual_round.is_demo and cache_key in open_source_ids_cache:
@@ -3025,7 +3142,7 @@ def _open_or_rotate_virtual_round(
             *[f"player_{index}" for index in range(1, participant_count + 1)],
             "draw",
         ]
-        odds = {outcome: 0 for outcome in demo_outcomes}
+        odds = _generated_round_odds(participant_count)
         virtual_round = models.VirtualRound(
             game_id=game_id,
             source_game_id=next_demo_id,
@@ -3085,6 +3202,8 @@ VIRTUAL_GAME_LABELS = {
 VIRTUAL_BETTING_SECONDS = 60
 VIRTUAL_SIMULATION_SECONDS = 15
 VIRTUAL_SET_COUNT = 15
+MAX_VIRTUAL_ACCUMULATOR_SELECTIONS = 150
+MAX_VIRTUAL_ACCUMULATOR_PAYOUT_KOBO = 2_000_000_000
 VIRTUAL_PLAYER_NAME_SETS = (
     ("Ayo_Bello", "Chioma_23", "TundePlays", "Zara_Nwosu"),
     ("IfeomaK", "Musa_Adamu", "KemiOjo", "ChukaPlays"),
@@ -3230,6 +3349,10 @@ def get_virtual_games(
                 round_row,
                 expired_bets_by_round.get(round_row.id, []),
             )
+        _settle_virtual_accumulators_for_rounds(
+            db,
+            [round_row.id for round_row in expired_rounds],
+        )
         db.flush()
         _prune_settled_demo_rounds(db, expired_demo_game_ids)
 
@@ -3324,6 +3447,35 @@ def get_virtual_games(
         .order_by(models.VirtualBet.updated_at.desc())
         .limit(20)
     ).all()
+    recent_accumulators = db.scalars(
+        select(models.VirtualAccumulator)
+        .where(models.VirtualAccumulator.user_id == user.id)
+        .order_by(models.VirtualAccumulator.created_at.desc())
+        .limit(20)
+    ).all()
+    accumulator_selections = db.execute(
+        select(models.VirtualAccumulatorSelection, models.VirtualRound)
+        .join(
+            models.VirtualRound,
+            models.VirtualRound.id == models.VirtualAccumulatorSelection.round_id,
+        )
+        .where(
+            models.VirtualAccumulatorSelection.accumulator_id.in_(
+                [accumulator.id for accumulator in recent_accumulators]
+            )
+        )
+        .order_by(
+            models.VirtualAccumulatorSelection.accumulator_id,
+            models.VirtualAccumulatorSelection.round_id,
+        )
+    ).all() if recent_accumulators else []
+    selections_by_accumulator: dict[
+        int, list[tuple[models.VirtualAccumulatorSelection, models.VirtualRound]]
+    ] = {}
+    for selection, round_row in accumulator_selections:
+        selections_by_accumulator.setdefault(selection.accumulator_id, []).append(
+            (selection, round_row)
+        )
     recent_rounds = db.scalars(
         select(models.VirtualRound)
         .where(models.VirtualRound.status == "settled")
@@ -3351,6 +3503,45 @@ def get_virtual_games(
         "locked_kobo": wallet_balances.get("locked", 0),
         "active_round": active_rounds[0] if active_rounds else None,
         "active_rounds": active_rounds,
+        "recent_accumulators": [
+            {
+                "id": accumulator.id,
+                "stake_kobo": accumulator.stake_kobo,
+                "combined_odds_milli": accumulator.combined_odds_milli,
+                "potential_payout_kobo": accumulator.potential_payout_kobo,
+                "payout_kobo": accumulator.payout_kobo,
+                "status": accumulator.status,
+                "created_at": accumulator.created_at,
+                "settled_at": accumulator.settled_at,
+                "selections": [
+                    {
+                        "game_id": round_row.game_id,
+                        "game_name": VIRTUAL_GAME_LABELS.get(
+                            round_row.game_id,
+                            round_row.game_id.title(),
+                        ),
+                        "slot_number": round_row.slot_number,
+                        "outcome": _virtual_outcome_label(
+                            selection.outcome_key,
+                            round_row,
+                        ),
+                        "result": (
+                            _virtual_outcome_label(
+                                round_row.outcome_key,
+                                round_row,
+                            )
+                            if round_row.status == "settled" else None
+                        ),
+                        "odds_milli": selection.odds_milli,
+                    }
+                    for selection, round_row in selections_by_accumulator.get(
+                        accumulator.id,
+                        [],
+                    )
+                ],
+            }
+            for accumulator in recent_accumulators
+        ],
         "recent_bets": [
             {
                 "round_id": bet.round_id,
@@ -3414,6 +3605,7 @@ def place_virtual_bet(
             and closes_at + timedelta(seconds=VIRTUAL_SIMULATION_SECONDS) <= now
         ):
             _settle_virtual_round(db, virtual_round)
+            _settle_virtual_accumulators_for_rounds(db, [virtual_round.id])
             db.commit()
         raise HTTPException(409, "Predictions are locked while this set is being simulated")
     if body.outcome_key not in virtual_round.odds:
@@ -3511,6 +3703,159 @@ def place_virtual_bet(
         db.rollback()
         raise HTTPException(409, "Your bet could not be saved; refresh and try again") from exc
     return {"available_kobo": _wallet_balance(db, user.id), "saved": True}
+
+
+@app.post("/virtual-games/accumulators")
+def place_virtual_accumulator(
+    body: VirtualAccumulatorSubmission,
+    user: models.User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    round_ids = [selection.round_id for selection in body.selections]
+    if len(round_ids) > MAX_VIRTUAL_ACCUMULATOR_SELECTIONS:
+        raise HTTPException(422, "Choose no more than 150 prediction selections")
+    if len(set(round_ids)) != len(round_ids):
+        raise HTTPException(422, "Choose only one outcome from each round")
+
+    wallet_user = db.scalar(
+        select(models.User)
+        .where(models.User.id == user.id)
+        .with_for_update()
+    )
+    if wallet_user is None or not wallet_user.is_active:
+        raise HTTPException(401, "Not authenticated")
+
+    existing = db.scalar(
+        select(models.VirtualAccumulator)
+        .where(
+            models.VirtualAccumulator.user_id == user.id,
+            models.VirtualAccumulator.request_key == body.request_key,
+        )
+        .with_for_update()
+    )
+    requested_selections = sorted(
+        (selection.round_id, selection.outcome_key)
+        for selection in body.selections
+    )
+    if existing is not None:
+        existing_selections = db.execute(
+            select(
+                models.VirtualAccumulatorSelection.round_id,
+                models.VirtualAccumulatorSelection.outcome_key,
+            )
+            .where(
+                models.VirtualAccumulatorSelection.accumulator_id == existing.id
+            )
+        ).all()
+        if (
+            existing.stake_kobo != body.stake_kobo
+            or sorted(existing_selections) != requested_selections
+        ):
+            raise HTTPException(409, "This request key has already been used")
+        return {
+            "id": existing.id,
+            "saved": True,
+            "available_kobo": _wallet_balance(db, user.id),
+            "stake_kobo": existing.stake_kobo,
+            "combined_odds_milli": existing.combined_odds_milli,
+            "potential_payout_kobo": existing.potential_payout_kobo,
+        }
+
+    round_rows = db.scalars(
+        select(models.VirtualRound)
+        .where(models.VirtualRound.id.in_(round_ids))
+        .order_by(models.VirtualRound.id)
+        .with_for_update()
+    ).all()
+    rounds_by_id = {round_row.id: round_row for round_row in round_rows}
+    if len(rounds_by_id) != len(round_ids):
+        raise HTTPException(404, "One or more selected rounds could not be found")
+
+    now = _as_utc(models.now())
+    odds_values = []
+    for selection in body.selections:
+        round_row = rounds_by_id[selection.round_id]
+        if round_row.status != "open" or _as_utc(round_row.closes_at) <= now:
+            raise HTTPException(409, "One or more selected rounds are no longer open")
+        if selection.outcome_key not in round_row.odds:
+            raise HTTPException(422, "One or more selected outcomes are unavailable")
+        if not round_row.is_demo and round_row.sample_size < 9:
+            raise HTTPException(
+                409,
+                "A selected historical round is not eligible for wallet predictions",
+            )
+
+        odds_milli = round_row.odds.get(selection.outcome_key, 0)
+        if round_row.is_demo and odds_milli <= 0:
+            round_row.odds = _generated_round_odds(round_row.participant_count)
+            odds_milli = round_row.odds.get(selection.outcome_key, 0)
+        if odds_milli <= 0:
+            raise HTTPException(409, "Odds are unavailable for one or more selections")
+        odds_values.append(odds_milli)
+
+    odds_numerator = 1
+    for odds_milli in odds_values:
+        odds_numerator *= odds_milli
+    odds_denominator = 1000 ** len(odds_values)
+    combined_odds_milli = (
+        odds_numerator * 1000 + odds_denominator // 2
+    ) // odds_denominator
+    potential_payout_kobo = body.stake_kobo * combined_odds_milli // 1000
+    if potential_payout_kobo > MAX_VIRTUAL_ACCUMULATOR_PAYOUT_KOBO:
+        raise HTTPException(
+            422,
+            "The potential return exceeds the NGN 20,000,000 payout limit. "
+            "Reduce the stake or remove selections.",
+        )
+
+    available = _wallet_balance(db, user.id)
+    if body.stake_kobo > available:
+        raise HTTPException(422, "Your available NGN balance is too low for this stake")
+
+    accumulator = models.VirtualAccumulator(
+        user_id=user.id,
+        request_key=body.request_key,
+        stake_kobo=body.stake_kobo,
+        combined_odds_milli=combined_odds_milli,
+        potential_payout_kobo=potential_payout_kobo,
+        status="pending",
+    )
+    db.add(accumulator)
+    db.flush()
+    db.add_all([
+        models.VirtualAccumulatorSelection(
+            accumulator_id=accumulator.id,
+            round_id=selection.round_id,
+            outcome_key=selection.outcome_key,
+            odds_milli=odds_milli,
+        )
+        for selection, odds_milli in zip(body.selections, odds_values)
+    ])
+    _move_wallet_funds(
+        db,
+        user.id,
+        body.stake_kobo,
+        "available",
+        "locked",
+        f"virtual-accumulator:{accumulator.id}:stake",
+    )
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            409,
+            "Your prediction could not be saved; refresh and try again",
+        ) from exc
+
+    return {
+        "id": accumulator.id,
+        "saved": True,
+        "available_kobo": _wallet_balance(db, user.id),
+        "stake_kobo": accumulator.stake_kobo,
+        "combined_odds_milli": accumulator.combined_odds_milli,
+        "potential_payout_kobo": accumulator.potential_payout_kobo,
+    }
 
 
 @app.get("/rooms/{room_id}/game")

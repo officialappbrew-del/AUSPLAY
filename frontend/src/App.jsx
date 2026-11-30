@@ -2541,8 +2541,10 @@ function VirtualGamesWorkspace({ session, games, onLogin, isFocused, onCloseFocu
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [outcomes, setOutcomes] = useState({});
-  const [stakes, setStakes] = useState({});
+  const [accumulatorStake, setAccumulatorStake] = useState("10");
   const [saving, setSaving] = useState(false);
+  const [predictionView, setPredictionView] = useState("board");
+  const accumulatorRequestKeyRef = useRef("");
   const [fundingOpen, setFundingOpen] = useState(false);
   const [funding, setFunding] = useState({ amount: "", email: "" });
   const [fundingPending, setFundingPending] = useState(false);
@@ -2604,15 +2606,7 @@ function VirtualGamesWorkspace({ session, games, onLogin, isFocused, onCloseFocu
             round.id,
             Object.prototype.hasOwnProperty.call(current, round.id)
               ? current[round.id]
-              : round.my_bet?.outcome_key || "",
-          ])));
-          setStakes((current) => Object.fromEntries(rounds.map((round) => [
-            round.id,
-            Object.prototype.hasOwnProperty.call(current, round.id)
-              ? current[round.id]
-              : round.my_bet
-                ? (round.my_bet.stake_kobo / 100).toFixed(2)
-                : "10",
+              : "",
           ])));
         }
       } catch (requestError) {
@@ -2671,32 +2665,51 @@ function VirtualGamesWorkspace({ session, games, onLogin, isFocused, onCloseFocu
     };
   }, [session?.token]);
 
-  async function saveBet(round) {
-    const outcomeKey = outcomes[round.id];
-    const stakeKobo = round.is_demo ? 0 : nairaToKobo(stakes[round.id]);
-    if (!outcomeKey) {
-      setError("Choose an outcome before placing your prediction.");
+  async function submitAccumulator() {
+    if (!selectedPredictions.length) {
+      setError("Choose at least one outcome before placing your prediction.");
       return;
     }
-    if (!round.is_demo && (
-      !Number.isInteger(stakeKobo)
-      || stakeKobo < 100
-      || stakeKobo > data.available_kobo
-    )) {
+    if (
+      !validAccumulatorStake
+      || accumulatorStakeKobo > (data?.available_kobo ?? 0)
+    ) {
       setError("Enter a stake of at least NGN 1.00 within your available balance.");
+      return;
+    }
+    if (accumulatorPayoutExceeded) {
+      setError("The potential return exceeds the NGN 20,000,000 payout limit. Reduce the stake or remove selections.");
       return;
     }
     setSaving(true);
     setError("");
     setMessage("");
     try {
-      await api.placeVirtualBet(session.token, round.id, {
-        outcome_key: outcomeKey,
-        stake_kobo: stakeKobo,
+      if (!accumulatorRequestKeyRef.current) {
+        accumulatorRequestKeyRef.current = createRequestKey();
+      }
+      const result = await api.placeVirtualAccumulator(session.token, {
+        stake_kobo: accumulatorStakeKobo,
+        request_key: accumulatorRequestKeyRef.current,
+        selections: selectedPredictions.map(({ round, outcomeKey }) => ({
+          round_id: round.id,
+          outcome_key: outcomeKey,
+        })),
       });
-      setMessage(round.is_demo
-        ? "Your pick is saved. It has no cash stake or payout."
-        : "Your prediction is saved. It will lock when the timer ends.");
+      accumulatorRequestKeyRef.current = "";
+      setMessage(
+        `Prediction submitted. ${formatNaira(result.stake_kobo)} deducted. `
+        + `Combined odds ${(result.combined_odds_milli / 1000).toFixed(3)}; `
+        + `potential return ${formatNaira(result.potential_payout_kobo)}.`,
+      );
+      setOutcomes((current) => {
+        const remaining = { ...current };
+        selectedPredictions.forEach(({ round }) => {
+          delete remaining[round.id];
+        });
+        return remaining;
+      });
+      setAccumulatorStake("10");
       const [latest, latestWallet] = await Promise.all([
         api.getVirtualGames(session.token),
         api.getWallet(session.token),
@@ -2801,7 +2814,51 @@ function VirtualGamesWorkspace({ session, games, onLogin, isFocused, onCloseFocu
   const activeRoundGroup = roundGroups.find(([gameId]) => (
     gameId === selectedPredictionGame
   )) || roundGroups[0] || null;
-  const centralTimer = activeRoundGroup?.[1]
+  useEffect(() => {
+    const closedRoundIds = new Set(
+      rounds
+        .filter((round) => clock >= new Date(round.closes_at).getTime())
+        .map((round) => round.id),
+    );
+    if (!closedRoundIds.size) return;
+    setOutcomes((current) => {
+      let changed = false;
+      const next = { ...current };
+      closedRoundIds.forEach((roundId) => {
+        if (Object.prototype.hasOwnProperty.call(next, roundId)) {
+          delete next[roundId];
+          changed = true;
+        }
+      });
+      return changed ? next : current;
+    });
+  }, [clock, data]);
+  const selectedPredictions = rounds.flatMap((round) => {
+    const outcomeKey = outcomes[round.id];
+    const option = round.options.find((item) => item.key === outcomeKey);
+    const oddsMilli = Number(option?.historical_odds_milli || 0);
+    const roundIsOpen = clock < new Date(round.closes_at).getTime();
+    return outcomeKey && roundIsOpen && Number.isInteger(oddsMilli) && oddsMilli > 0
+      ? [{ round, option, outcomeKey, oddsMilli }]
+      : [];
+  });
+  const oddsNumerator = selectedPredictions.reduce(
+    (product, selection) => product * BigInt(selection.oddsMilli),
+    1n,
+  );
+  const oddsDenominator = 1000n ** BigInt(selectedPredictions.length);
+  const combinedOddsMilli = selectedPredictions.length
+    ? (oddsNumerator * 1000n + oddsDenominator / 2n) / oddsDenominator
+    : 0n;
+  const accumulatorStakeKobo = nairaToKobo(accumulatorStake);
+  const validAccumulatorStake = Number.isInteger(accumulatorStakeKobo)
+    && accumulatorStakeKobo >= 100
+    && accumulatorStakeKobo <= 50_000_000;
+  const potentialPayoutKobo = validAccumulatorStake
+    ? BigInt(accumulatorStakeKobo) * combinedOddsMilli / 1000n
+    : 0n;
+  const accumulatorPayoutExceeded = potentialPayoutKobo > 2_000_000_000n;
+  const centralTimer = rounds
     .map((round) => {
       const closesAt = new Date(round.closes_at).getTime();
       const simulationEndsAt = new Date(round.simulation_ends_at).getTime();
@@ -2834,17 +2891,8 @@ function VirtualGamesWorkspace({ session, games, onLogin, isFocused, onCloseFocu
 
   function renderRoundRow(round, rowIndex) {
     const outcomeKey = outcomes[round.id] || "";
-    const stake = stakes[round.id] || "10";
     const closesAt = new Date(round.closes_at).getTime();
     const isSimulating = clock >= closesAt;
-    const lastResult = data?.recent_rounds.find((pastRound) => (
-      pastRound.game_id === round.game_id
-      && pastRound.participant_count === round.participant_count
-      && pastRound.slot_number === round.slot_number
-    ));
-    const maxStake = (
-      data.available_kobo + (round.my_bet?.stake_kobo || 0)
-    ) / 100;
 
     return (
       <tr key={round.id}>
@@ -2864,60 +2912,24 @@ function VirtualGamesWorkspace({ session, games, onLogin, isFocused, onCloseFocu
                   name={`virtual-round-${round.id}`}
                   value={option.key}
                   checked={outcomeKey === option.key}
-                  onChange={() => setOutcomes((current) => ({
-                    ...current,
-                    [round.id]: option.key,
-                  }))}
+                  disabled={isSimulating || !(option.historical_odds_milli > 0)}
+                  onChange={() => {
+                    accumulatorRequestKeyRef.current = "";
+                    setOutcomes((current) => ({
+                      ...current,
+                      [round.id]: option.key,
+                    }));
+                  }}
                 />
                 <span>{option.label}</span>
                 <small>
-                  {round.is_demo
-                    ? "Demo"
-                    : option.historical_odds_milli
-                      ? `${(100000 / option.historical_odds_milli).toFixed(1)}%`
-                      : "No history"}
+                  {option.historical_odds_milli > 0
+                    ? `${(option.historical_odds_milli / 1000).toFixed(2)} odds`
+                    : "Odds unavailable"}
                 </small>
               </label>
             ))}
           </fieldset>
-        </td>
-        <td>
-          {round.is_demo ? (
-            <span className="prediction-table-practice">No cash stake</span>
-          ) : (
-            <label className="prediction-table-stake">
-              <span className="sr-only">Stake for set {round.slot_number} in NGN</span>
-              <input
-                type="number"
-                min="1"
-                max={maxStake}
-                step="0.01"
-                disabled={isSimulating}
-                value={stake}
-                onChange={(event) => setStakes((current) => ({
-                  ...current,
-                  [round.id]: event.target.value,
-                }))}
-              />
-            </label>
-          )}
-        </td>
-        <td>
-          <div className="prediction-table-status">
-            <strong>{isSimulating ? "Simulation" : "Open for picks"}</strong>
-            {lastResult && <span>Previous result: {lastResult.result}</span>}
-            {round.my_bet && <small>Your pick is saved</small>}
-          </div>
-        </td>
-        <td>
-          <ActionButton
-            className="btn prediction-row-submit"
-            onClick={() => saveBet(round)}
-            disabled={saving || isSimulating || !outcomeKey}
-            loading={saving}
-          >
-            {round.my_bet ? "Update prediction" : "Predict"}
-          </ActionButton>
         </td>
       </tr>
     );
@@ -2958,13 +2970,13 @@ function VirtualGamesWorkspace({ session, games, onLogin, isFocused, onCloseFocu
                 />
                 <div>
                   <h3>{game.name}</h3>
-                  <span className={game.demo_only ? "practice-label" : "historical-label"}>
-                    {game.demo_only ? "Demo only · no money stakes" : "Historical rounds available"}
+                  <span className={game.demo_only ? "generated-label" : "historical-label"}>
+                    {game.demo_only ? "Generated rounds available" : "Historical rounds available"}
                   </span>
                   <p>{game.completed_matches} completed AusPlay matches recorded</p>
                   <small>
                     {game.demo_only
-                      ? "Money predictions unlock after 10 completed matches for a game and player count."
+                      ? "Generated outcomes use equal-probability odds."
                       : `Eligible player counts: ${game.eligible_player_counts.join(", ")}.`}
                   </small>
                 </div>
@@ -3104,7 +3116,7 @@ function VirtualGamesWorkspace({ session, games, onLogin, isFocused, onCloseFocu
               </div>
             </form>
           )}
-          {wallet?.withdrawals?.length > 0 && (
+          {predictionView === "board" && wallet?.withdrawals?.length > 0 && (
             <div className="prediction-history">
               <h3>Recent withdrawals</h3>
               <div className="prediction-history-list">
@@ -3121,7 +3133,7 @@ function VirtualGamesWorkspace({ session, games, onLogin, isFocused, onCloseFocu
               </div>
             </div>
           )}
-          {wallet?.deposits?.length > 0 && (
+          {predictionView === "board" && wallet?.deposits?.length > 0 && (
             <div className="prediction-history">
               <h3>Recent wallet funding</h3>
               <div className="prediction-history-list">
@@ -3138,140 +3150,328 @@ function VirtualGamesWorkspace({ session, games, onLogin, isFocused, onCloseFocu
               </div>
             </div>
           )}
+          <div className="prediction-view-switch" role="group" aria-label="Prediction pages">
+            <button
+              type="button"
+              className={predictionView === "board" ? "selected" : ""}
+              aria-pressed={predictionView === "board"}
+              onClick={() => setPredictionView("board")}
+            >
+              Prediction board
+            </button>
+            <button
+              type="button"
+              className={predictionView === "history" ? "selected" : ""}
+              aria-pressed={predictionView === "history"}
+              onClick={() => setPredictionView("history")}
+            >
+              Round status &amp; history
+            </button>
+          </div>
           {error && <p className="error prediction-feedback" role="alert">{error}</p>}
           {message && <p className="success prediction-feedback" role="status">{message}</p>}
-          {loading && !data ? (
-            <p className="login-prompt" role="status">Loading virtual game...</p>
-          ) : roundGroups.length ? (
-            <div className="virtual-game-selector">
-              <div
-                className="prediction-game-tabs"
-                role="tablist"
-                aria-label="Select a game prediction table"
-              >
-                {roundGroups.map(([gameId, gameRounds], index) => {
-                  const isSelected = gameId === activeRoundGroup[0];
-                  return (
-                    <button
-                      type="button"
-                      role="tab"
-                      id={`prediction-game-tab-${gameId}`}
-                      aria-controls="prediction-game-panel"
-                      aria-selected={isSelected}
-                      tabIndex={isSelected ? 0 : -1}
-                      className={`prediction-game-tab${isSelected ? " selected" : ""}`}
-                      onClick={() => setSelectedPredictionGame(gameId)}
-                      onKeyDown={(event) => movePredictionTab(event, index)}
-                      key={gameId}
-                    >
-                      <span>{gameNames[gameId] || gameId}</span>
-                      <small>{gameRounds.length}</small>
-                    </button>
-                  );
-                })}
-              </div>
-              <div
-                className="virtual-game-tab-panel"
-                id="prediction-game-panel"
-                role="tabpanel"
-                aria-labelledby={`prediction-game-tab-${activeRoundGroup[0]}`}
-                tabIndex={0}
-              >
-                <section className="card virtual-game-table-card">
-                  <div className="virtual-game-table-heading">
+          {predictionView === "board" ? (
+            loading && !data ? (
+              <p className="login-prompt" role="status">Loading virtual game...</p>
+            ) : roundGroups.length ? (
+              <div className="virtual-game-selector">
+                <div
+                  className="prediction-game-tabs"
+                  role="tablist"
+                  aria-label="Select a game prediction table"
+                >
+                  {roundGroups.map(([gameId, gameRounds], index) => {
+                    const isSelected = gameId === activeRoundGroup[0];
+                    return (
+                      <button
+                        type="button"
+                        role="tab"
+                        id={`prediction-game-tab-${gameId}`}
+                        aria-controls="prediction-game-panel"
+                        aria-selected={isSelected}
+                        tabIndex={isSelected ? 0 : -1}
+                        className={`prediction-game-tab${isSelected ? " selected" : ""}`}
+                        onClick={() => setSelectedPredictionGame(gameId)}
+                        onKeyDown={(event) => movePredictionTab(event, index)}
+                        key={gameId}
+                      >
+                        <span>{gameNames[gameId] || gameId}</span>
+                        <small>{gameRounds.length}</small>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div
+                  className="virtual-game-tab-panel"
+                  id="prediction-game-panel"
+                  role="tabpanel"
+                  aria-labelledby={`prediction-game-tab-${activeRoundGroup[0]}`}
+                  tabIndex={0}
+                >
+                  <section className="card virtual-game-table-card">
+                    <div className="virtual-game-table-heading">
+                      <div>
+                        <p className="eyebrow">PREDICTION BOARD</p>
+                        <h3>{gameNames[activeRoundGroup[0]] || activeRoundGroup[0]}</h3>
+                      </div>
+                      <div className="prediction-board-timer" role="timer">
+                        <strong>
+                          {centralTimer
+                            ? centralTimer.isSimulating ? "Result reveal in" : "Next lock in"
+                            : "Waiting for next round"}
+                        </strong>
+                        {centralTimer && (
+                          <span>
+                            {String(Math.floor(centralTimerSeconds / 60)).padStart(2, "0")}
+                            :
+                            {String(centralTimerSeconds % 60).padStart(2, "0")}
+                          </span>
+                        )}
+                      </div>
+                      <strong>{activeRoundGroup[1].length} sets</strong>
+                    </div>
+                    <div className="virtual-game-table-scroll">
+                      <table className="virtual-game-table">
+                        <thead>
+                          <tr>
+                            <th scope="col">S/No</th>
+                            <th scope="col">Choose an outcome · odds</th>
+                          </tr>
+                        </thead>
+                        <tbody>{activeRoundGroup[1].map(renderRoundRow)}</tbody>
+                      </table>
+                    </div>
+                  </section>
+                </div>
+                <section className="card prediction-slip" aria-labelledby="prediction-slip-heading">
+                  <div className="prediction-slip-heading">
                     <div>
-                      <p className="eyebrow">PREDICTION BOARD</p>
-                      <h3>{gameNames[activeRoundGroup[0]] || activeRoundGroup[0]}</h3>
+                      <p className="eyebrow">ACCUMULATOR</p>
+                      <h3 id="prediction-slip-heading">
+                        {selectedPredictions.length} selected
+                      </h3>
                     </div>
-                    <div className="prediction-board-timer" role="timer">
+                    <div className="prediction-slip-totals">
+                      <span>Combined odds</span>
                       <strong>
-                        {centralTimer
-                          ? centralTimer.isSimulating ? "Result reveal in" : "Next lock in"
-                          : "Waiting for next round"}
+                        {selectedPredictions.length
+                          ? `${combinedOddsMilli / 1000n}.${String(combinedOddsMilli % 1000n).padStart(3, "0")}`
+                          : "—"}
                       </strong>
-                      {centralTimer && (
-                        <span>
-                          {String(Math.floor(centralTimerSeconds / 60)).padStart(2, "0")}
-                          :
-                          {String(centralTimerSeconds % 60).padStart(2, "0")}
-                        </span>
-                      )}
+                      <span>Potential return</span>
+                      <strong>
+                        {accumulatorPayoutExceeded
+                          ? "Above payout limit"
+                          : formatNaira(Number(potentialPayoutKobo))}
+                      </strong>
                     </div>
-                    <strong>{activeRoundGroup[1].length} sets</strong>
                   </div>
-                  <div className="virtual-game-table-scroll">
-                    <table className="virtual-game-table">
-                      <thead>
-                        <tr>
-                          <th scope="col">S/No</th>
-                          <th scope="col">Choose an outcome</th>
-                          <th scope="col">Stake</th>
-                          <th scope="col">Round status / previous result</th>
-                          <th scope="col"><span className="sr-only">Submit pick</span></th>
-                        </tr>
-                      </thead>
-                      <tbody>{activeRoundGroup[1].map(renderRoundRow)}</tbody>
-                    </table>
+                  {selectedPredictions.length > 0 ? (
+                    <ul className="prediction-slip-selections">
+                      {selectedPredictions.map(({ round, option, oddsMilli }) => (
+                        <li key={round.id}>
+                          <span>
+                            {gameNames[round.game_id] || round.game_id}
+                            {" · Set "}{round.slot_number}
+                            {" · "}{option.label}
+                          </span>
+                          <strong>{(oddsMilli / 1000).toFixed(2)}</strong>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p>Select an outcome from each round you want to include.</p>
+                  )}
+                  <div className="prediction-slip-submit">
+                    <label>
+                      Stake (NGN)
+                      <input
+                        type="number"
+                        min="1"
+                        max={Math.min(500_000, (data?.available_kobo ?? 0) / 100)}
+                        step="0.01"
+                        required
+                        value={accumulatorStake}
+                        onChange={(event) => {
+                          accumulatorRequestKeyRef.current = "";
+                          setAccumulatorStake(event.target.value);
+                        }}
+                      />
+                    </label>
+                    <ActionButton
+                      className="btn"
+                      onClick={submitAccumulator}
+                      disabled={
+                        saving
+                        || !selectedPredictions.length
+                        || !validAccumulatorStake
+                        || accumulatorStakeKobo > (data?.available_kobo ?? 0)
+                        || accumulatorPayoutExceeded
+                      }
+                      loading={saving}
+                    >
+                      Predict
+                    </ActionButton>
                   </div>
+                  <small>
+                    Your stake is deducted once. All selected outcomes must be correct to receive
+                    the potential return.
+                  </small>
                 </section>
               </div>
-            </div>
-          ) : data && !error ? (
-            <p className="empty-state">
-              No prediction sets are available right now. Refresh in a moment.
-            </p>
-          ) : null}
-          {data?.recent_bets.length > 0 && (
-            <div className="prediction-history">
-              <h3>Your recent virtual bets</h3>
-              <div className="prediction-history-list">
-                {data.recent_bets.map((bet) => (
-                  <article className="prediction-history-item" key={bet.round_id}>
-                    <div>
-                      <strong>{gameNames[bet.game_id] || bet.game_id}: {bet.is_demo ? "demo round" : "historical prediction"}</strong>
-                      <span>Your pick: {bet.outcome}</span>
-                      {bet.result && <span>Past result: {bet.result}</span>}
-                    </div>
-                    <div className={`prediction-result ${bet.status}`}>
-                      <span>{bet.status === "pending"
-                        ? "Awaiting reveal"
-                        : bet.status === "demo_correct" ? "Demo pick correct"
-                          : bet.status === "demo_missed" ? "Demo pick missed"
-                            : bet.status === "won" ? "Won"
-                              : bet.status === "refunded" ? "Refunded" : "Not this time"}</span>
-                      {bet.is_demo ? (
-                        <strong>No money involved</strong>
-                      ) : bet.status !== "pending" && (
-                        <strong>{bet.status === "won"
-                          ? `+${formatNaira(bet.payout_kobo - bet.stake_kobo)}`
-                          : bet.status === "refunded"
-                            ? formatNaira(bet.payout_kobo)
-                            : `-${formatNaira(bet.stake_kobo)}`}</strong>
-                      )}
-                    </div>
-                  </article>
-                ))}
+            ) : data && !error ? (
+              <p className="empty-state">
+                No prediction sets are available right now. Refresh in a moment.
+              </p>
+            ) : null
+          ) : (
+            <section className="card prediction-history-page">
+              <div className="prediction-history-page-heading">
+                <div>
+                  <p className="eyebrow">PREDICTION HISTORY</p>
+                  <h3>Round status &amp; results</h3>
+                </div>
+                <div className="prediction-board-timer" role="timer">
+                  <strong>
+                    {centralTimer
+                      ? centralTimer.isSimulating ? "Result reveal in" : "Next lock in"
+                      : "Waiting for next round"}
+                  </strong>
+                  {centralTimer && (
+                    <span>
+                      {String(Math.floor(centralTimerSeconds / 60)).padStart(2, "0")}
+                      :
+                      {String(centralTimerSeconds % 60).padStart(2, "0")}
+                    </span>
+                  )}
+                </div>
               </div>
-            </div>
-          )}
-          {data?.recent_rounds.length > 0 && (
-            <div className="prediction-history">
-              <h3>Recently revealed rounds</h3>
-              <div className="prediction-history-list">
-                {data.recent_rounds.map((pastRound) => (
-                  <article className="prediction-history-item" key={pastRound.id}>
-                    <div>
-                      <strong>{pastRound.game_name} · {pastRound.is_demo ? "demo simulation" : "historical match"}</strong>
-                      <span>{pastRound.is_demo ? "Demo only; no money involved" : `${pastRound.participant_count} anonymous players`}</span>
-                    </div>
-                    <div className="prediction-result">
-                      <span>Past result</span>
-                      <strong>{pastRound.result}</strong>
-                    </div>
-                  </article>
-                ))}
+              <div className="prediction-history-section">
+                <h4>Active round status</h4>
+                {rounds.length ? (
+                  <div className="prediction-history-list">
+                    {rounds.map((round) => (
+                      <article className="prediction-history-item" key={round.id}>
+                        <div>
+                          <strong>
+                            {gameNames[round.game_id] || round.game_id}
+                            {" · Set "}{round.slot_number}
+                          </strong>
+                        </div>
+                        <span>
+                          {clock >= new Date(round.closes_at).getTime()
+                            ? "Simulation"
+                            : "Open for picks"}
+                        </span>
+                      </article>
+                    ))}
+                  </div>
+                ) : <p>No rounds are currently open.</p>}
               </div>
-            </div>
+              <div className="prediction-history-section">
+                <h4>Your recent predictions</h4>
+                {data?.recent_accumulators?.length > 0 ? (
+                  <div className="prediction-history-list">
+                    {data.recent_accumulators.map((accumulator) => (
+                      <article className="prediction-history-item" key={accumulator.id}>
+                        <div>
+                          <strong>
+                            {accumulator.status === "pending"
+                              ? "Awaiting results"
+                              : accumulator.status === "won" ? "Won" : "Not won"}
+                          </strong>
+                          <span>
+                            Stake {formatNaira(accumulator.stake_kobo)}
+                            {" · Odds "}
+                            {(accumulator.combined_odds_milli / 1000).toFixed(3)}
+                            {" · Potential return "}
+                            {formatNaira(accumulator.potential_payout_kobo)}
+                          </span>
+                          {accumulator.selections.map((selection, index) => (
+                            <span key={`${accumulator.id}-${selection.game_id}-${selection.slot_number}`}>
+                              {selection.game_name} · Set {selection.slot_number}: {selection.outcome}
+                              {selection.result ? ` · Result: ${selection.result}` : ""}
+                              {index < accumulator.selections.length - 1 ? " |" : ""}
+                            </span>
+                          ))}
+                        </div>
+                        <div className={`prediction-result ${accumulator.status}`}>
+                          <span>
+                            {accumulator.payout_kobo === null
+                              ? "Pending"
+                              : accumulator.payout_kobo > 0 ? "Return" : "Payout"}
+                          </span>
+                          <strong>
+                            {accumulator.payout_kobo === null
+                              ? new Date(accumulator.created_at).toLocaleString()
+                              : formatNaira(accumulator.payout_kobo)}
+                          </strong>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                ) : <p>No predictions have been placed yet.</p>}
+              </div>
+              {data?.recent_bets?.length > 0 && (
+                <div className="prediction-history-section">
+                  <h4>Earlier single predictions</h4>
+                  <div className="prediction-history-list">
+                    {data.recent_bets.map((bet) => (
+                      <article className="prediction-history-item" key={bet.round_id}>
+                        <div>
+                          <strong>
+                            {gameNames[bet.game_id] || bet.game_id}
+                            {bet.is_demo ? " · Generated round" : " · Historical prediction"}
+                          </strong>
+                          <span>Your pick: {bet.outcome}</span>
+                          {bet.result && <span>Result: {bet.result}</span>}
+                        </div>
+                        <div className={`prediction-result ${bet.status}`}>
+                          <span>
+                            {bet.status === "pending"
+                              ? "Awaiting reveal"
+                              : bet.status === "won" || bet.status === "demo_correct"
+                                ? "Won"
+                                : bet.status === "refunded" ? "Refunded" : "Not won"}
+                          </span>
+                          <strong>
+                            {bet.is_demo
+                              ? "No previous stake"
+                              : bet.payout_kobo === null
+                                ? formatNaira(bet.stake_kobo)
+                                : formatNaira(bet.payout_kobo)}
+                          </strong>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div className="prediction-history-section">
+                <h4>Recently revealed results</h4>
+                {data?.recent_rounds?.length > 0 ? (
+                  <div className="prediction-history-list">
+                    {data.recent_rounds.map((pastRound) => (
+                      <article className="prediction-history-item" key={pastRound.id}>
+                        <div>
+                          <strong>
+                            {pastRound.game_name}
+                            {pastRound.is_demo ? " · Generated round" : " · Historical match"}
+                          </strong>
+                          <span>{pastRound.participant_count} outcomes · {pastRound.settled_at
+                            ? new Date(pastRound.settled_at).toLocaleString()
+                            : ""}</span>
+                        </div>
+                        <div className="prediction-result">
+                          <span>Result</span>
+                          <strong>{pastRound.result}</strong>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                ) : <p>No results have been revealed yet.</p>}
+              </div>
+            </section>
           )}
         </>
       )}

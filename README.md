@@ -57,16 +57,18 @@ escrowed only when the room fills and its game starts. A sole winner receives th
 of losing stakes; a tie refunds each player's stake. Financial matches settle immediately when
 the game engine records a result. A later dispute does not reverse a completed payment.
 
-The Virtual Games section presents outcomes from completed AusPlay matches in 60-second
-prediction rounds. Player labels are anonymous, and the stored result is revealed only after
-the round closes. A real-money round is available only after at least 10 completed matches for
-the same game and player count. If there is not enough history, a clearly labeled demo round is
-shown; demo rounds are generated for illustration, allow free picks with no NGN stakes or payouts,
-and are not counted as real match history. Existing demo records are removed when eligible real match history becomes
-available, and real results are recycled rather than replaced with more demos. Predictors share
-the losing stakes proportionally, with 10% of losing stakes
-retained as commission. If no predictor selected the result, all stakes are refunded. These are
-historical simulations, not live matches.
+The Virtual Games section offers timed prediction rounds. Players can select outcomes across
+rounds, enter one stake, and submit an accumulator; the stake is moved from available to locked
+wallet funds once. Combined odds multiply each selected outcome's decimal odds, and the potential
+return is the stake multiplied by the combined odds. All selected outcomes must be correct for a
+return. Accumulators settle only after every selected round has settled.
+
+Where at least 10 completed matches exist for a game and player count, odds use completed-match
+frequency with a one-observation prior. Otherwise, rounds use generated outcomes with equal
+probability odds. Player labels are anonymous, and results are revealed after rounds close.
+Generated rounds are simulations, not externally verified match results. Odds are not guaranteed
+probabilities or financial advice, and the virtual feed must not be presented as a live external
+sportsbook feed.
 Some games use player-entered scorecards; those scores are not independently verified, so
 completed-match history must not be presented as externally verified results.
 

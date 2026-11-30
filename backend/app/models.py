@@ -3,6 +3,7 @@ from typing import Any
 
 from sqlalchemy import (
     Boolean,
+    BigInteger,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -252,6 +253,61 @@ class VirtualBet(Base):
     payout_kobo: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class VirtualAccumulator(Base):
+    __tablename__ = "virtual_accumulators"
+    __table_args__ = (
+        UniqueConstraint("user_id", "request_key"),
+        CheckConstraint("stake_kobo >= 100", name="ck_virtual_accumulator_stake"),
+        CheckConstraint(
+            "combined_odds_milli > 0",
+            name="ck_virtual_accumulator_odds",
+        ),
+        CheckConstraint(
+            "potential_payout_kobo >= 0",
+            name="ck_virtual_accumulator_potential_payout",
+        ),
+        CheckConstraint(
+            "payout_kobo IS NULL OR payout_kobo >= 0",
+            name="ck_virtual_accumulator_payout",
+        ),
+        Index(
+            "ix_virtual_accumulators_user_created",
+            "user_id",
+            "created_at",
+        ),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    request_key: Mapped[str] = mapped_column(String(48))
+    stake_kobo: Mapped[int] = mapped_column(Integer)
+    combined_odds_milli: Mapped[int] = mapped_column(BigInteger)
+    potential_payout_kobo: Mapped[int] = mapped_column(Integer)
+    payout_kobo: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class VirtualAccumulatorSelection(Base):
+    __tablename__ = "virtual_accumulator_selections"
+    __table_args__ = (
+        UniqueConstraint(
+            "accumulator_id",
+            "round_id",
+            name="uq_virtual_accumulator_selection_round",
+        ),
+        CheckConstraint("odds_milli > 0", name="ck_virtual_accumulator_selection_odds"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    accumulator_id: Mapped[int] = mapped_column(
+        ForeignKey("virtual_accumulators.id", ondelete="CASCADE"),
+        index=True,
+    )
+    round_id: Mapped[int] = mapped_column(ForeignKey("virtual_rounds.id"), index=True)
+    outcome_key: Mapped[str] = mapped_column(String(16))
+    odds_milli: Mapped[int] = mapped_column(Integer)
 
 
 class PracticeRoomMessage(Base):

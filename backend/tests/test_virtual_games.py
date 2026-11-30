@@ -137,6 +137,115 @@ class VirtualGameTests(unittest.TestCase):
         self.assertTrue(demo_pick["demo"])
         self.assertEqual(result.exception.status_code, 409)
 
+    def test_accumulator_stakes_generated_round_and_settles_return(self):
+        stake_kobo = 500
+        request_key = "generated-accumulator-request-01"
+        with self.session_factory() as db:
+            player = db.get(models.User, self.predictor_id)
+            self._fund(db, self.predictor_id, 10_000)
+            feed = main.get_virtual_games(player, db)
+            round_data = feed["active_round"]
+            virtual_round = db.get(models.VirtualRound, round_data["id"])
+            selected_outcome = virtual_round.outcome_key
+
+            request = main.VirtualAccumulatorSubmission(
+                stake_kobo=stake_kobo,
+                request_key=request_key,
+                selections=[
+                    main.VirtualAccumulatorSelectionSubmission(
+                        round_id=virtual_round.id,
+                        outcome_key=selected_outcome,
+                    )
+                ],
+            )
+            result = main.place_virtual_accumulator(request, player, db)
+            self.assertEqual(result["combined_odds_milli"], 3_000)
+            self.assertEqual(result["potential_payout_kobo"], 1_500)
+            self.assertEqual(main._wallet_balance(db, self.predictor_id), 9_500)
+            self.assertEqual(
+                main._wallet_balance(db, self.predictor_id, "locked"),
+                stake_kobo,
+            )
+
+            repeated = main.place_virtual_accumulator(request, player, db)
+            self.assertEqual(repeated["id"], result["id"])
+            self.assertEqual(main._wallet_balance(db, self.predictor_id), 9_500)
+
+            virtual_round.closes_at = models.now() - timedelta(seconds=16)
+            db.commit()
+            settled_feed = main.get_virtual_games(player, db)
+            accumulator = settled_feed["recent_accumulators"][0]
+            final_available = main._wallet_balance(db, self.predictor_id)
+            final_locked = main._wallet_balance(db, self.predictor_id, "locked")
+
+        self.assertEqual(accumulator["status"], "won")
+        self.assertEqual(accumulator["payout_kobo"], 1_500)
+        self.assertEqual(final_available, 11_000)
+        self.assertEqual(final_locked, 0)
+
+    def test_accumulator_multiplies_odds_across_selected_rounds(self):
+        with self.session_factory() as db:
+            player = db.get(models.User, self.predictor_id)
+            self._fund(db, self.predictor_id, 5_000)
+            feed = main.get_virtual_games(player, db)
+            generated_rounds = [
+                round_data
+                for round_data in feed["active_rounds"]
+                if round_data["is_demo"]
+            ][:2]
+            selections = [
+                main.VirtualAccumulatorSelectionSubmission(
+                    round_id=round_data["id"],
+                    outcome_key="player_1",
+                )
+                for round_data in generated_rounds
+            ]
+            result = main.place_virtual_accumulator(
+                main.VirtualAccumulatorSubmission(
+                    stake_kobo=1_000,
+                    request_key="multi-round-accumulator-001",
+                    selections=selections,
+                ),
+                player,
+                db,
+            )
+            final_locked = main._wallet_balance(db, self.predictor_id, "locked")
+
+        self.assertEqual(result["combined_odds_milli"], 9_000)
+        self.assertEqual(result["potential_payout_kobo"], 9_000)
+        self.assertEqual(result["available_kobo"], 4_000)
+        self.assertEqual(final_locked, 1_000)
+
+    def test_accumulator_rejects_insufficient_wallet_balance_without_wager(self):
+        with self.session_factory() as db:
+            player = db.get(models.User, self.predictor_id)
+            feed = main.get_virtual_games(player, db)
+            round_data = feed["active_round"]
+            with self.assertRaises(HTTPException) as result:
+                main.place_virtual_accumulator(
+                    main.VirtualAccumulatorSubmission(
+                        stake_kobo=100,
+                        request_key="insufficient-accumulator-001",
+                        selections=[
+                            main.VirtualAccumulatorSelectionSubmission(
+                                round_id=round_data["id"],
+                                outcome_key="player_1",
+                            )
+                        ],
+                    ),
+                    player,
+                    db,
+                )
+            wager_count = db.scalar(
+                select(func.count(models.VirtualAccumulator.id)).where(
+                    models.VirtualAccumulator.user_id == self.predictor_id
+                )
+            )
+
+        self.assertEqual(result.exception.status_code, 422)
+        self.assertEqual(wager_count, 0)
+        self.assertEqual(main._wallet_balance(db, self.predictor_id), 0)
+
     def test_demo_pick_settles_without_touching_wallet(self):
         with self.session_factory() as db:
             player = db.get(models.User, self.predictor_id)

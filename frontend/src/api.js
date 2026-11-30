@@ -128,6 +128,11 @@ export const placeVirtualBet = (token, roundId, bet) =>
     method: "POST",
     body: JSON.stringify(bet),
   }, token);
+export const placeVirtualAccumulator = (token, accumulator) =>
+  request("/virtual-games/accumulators", {
+    method: "POST",
+    body: JSON.stringify(accumulator),
+  }, token);
 export const getVirtualGamesCatalogue = () => request("/virtual-games/catalogue");
 export const initializeWalletDeposit = (token, deposit) =>
   request("/wallet/deposits", {
