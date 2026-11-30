@@ -2695,7 +2695,7 @@ function VirtualGamesWorkspace({ session, games, onLogin, isFocused, onCloseFocu
         stake_kobo: stakeKobo,
       });
       setMessage(round.is_demo
-        ? "Your practice pick is saved. It has no cash stake or payout."
+        ? "Your pick is saved. It has no cash stake or payout."
         : "Your prediction is saved. It will lock when the timer ends.");
       const [latest, latestWallet] = await Promise.all([
         api.getVirtualGames(session.token),
@@ -2801,6 +2801,21 @@ function VirtualGamesWorkspace({ session, games, onLogin, isFocused, onCloseFocu
   const activeRoundGroup = roundGroups.find(([gameId]) => (
     gameId === selectedPredictionGame
   )) || roundGroups[0] || null;
+  const centralTimer = activeRoundGroup?.[1]
+    .map((round) => {
+      const closesAt = new Date(round.closes_at).getTime();
+      const simulationEndsAt = new Date(round.simulation_ends_at).getTime();
+      const isSimulating = clock >= closesAt;
+      return {
+        deadline: isSimulating ? simulationEndsAt : closesAt,
+        isSimulating,
+      };
+    })
+    .filter((timer) => Number.isFinite(timer.deadline) && timer.deadline > clock)
+    .sort((first, second) => first.deadline - second.deadline)[0] || null;
+  const centralTimerSeconds = centralTimer
+    ? Math.max(0, Math.ceil((centralTimer.deadline - clock) / 1000))
+    : 0;
 
   function movePredictionTab(event, currentIndex) {
     let nextIndex;
@@ -2821,18 +2836,7 @@ function VirtualGamesWorkspace({ session, games, onLogin, isFocused, onCloseFocu
     const outcomeKey = outcomes[round.id] || "";
     const stake = stakes[round.id] || "10";
     const closesAt = new Date(round.closes_at).getTime();
-    const simulationEndsAt = new Date(round.simulation_ends_at).getTime();
     const isSimulating = clock >= closesAt;
-    const secondsRemaining = Math.max(
-      0,
-      Math.ceil(((isSimulating ? simulationEndsAt : closesAt) - clock) / 1000),
-    );
-    const simulationProgress = isSimulating
-      ? Math.min(100, Math.max(
-        0,
-        ((clock - closesAt) / (simulationEndsAt - closesAt)) * 100,
-      ))
-      : 0;
     const lastResult = data?.recent_rounds.find((pastRound) => (
       pastRound.game_id === round.game_id
       && pastRound.participant_count === round.participant_count
@@ -2846,7 +2850,6 @@ function VirtualGamesWorkspace({ session, games, onLogin, isFocused, onCloseFocu
       <tr key={round.id}>
         <th scope="row">
           <strong>{rowIndex + 1}</strong>
-          <small>{round.is_demo ? "Practice set" : `${round.participant_count} players`}</small>
         </th>
         <td>
           <fieldset className="prediction-table-outcomes" disabled={isSimulating}>
@@ -2869,7 +2872,7 @@ function VirtualGamesWorkspace({ session, games, onLogin, isFocused, onCloseFocu
                 <span>{option.label}</span>
                 <small>
                   {round.is_demo
-                    ? "Practice"
+                    ? "Demo"
                     : option.historical_odds_milli
                       ? `${(100000 / option.historical_odds_milli).toFixed(1)}%`
                       : "No history"}
@@ -2901,24 +2904,7 @@ function VirtualGamesWorkspace({ session, games, onLogin, isFocused, onCloseFocu
         </td>
         <td>
           <div className="prediction-table-status">
-            <strong>
-              {isSimulating
-                ? secondsRemaining > 0 ? `Simulation · ${secondsRemaining}s` : "Revealing result"
-                : `${secondsRemaining}s to lock`}
-            </strong>
-            {isSimulating && (
-              <div
-                className="prediction-simulation-track"
-                role="progressbar"
-                aria-label={`Set ${round.slot_number} simulation progress`}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={Math.round(simulationProgress)}
-                aria-valuetext={`${secondsRemaining} seconds until result reveal`}
-              >
-                <span style={{ width: `${simulationProgress}%` }} />
-              </div>
-            )}
+            <strong>{isSimulating ? "Simulation" : "Open for picks"}</strong>
             {lastResult && <span>Previous result: {lastResult.result}</span>}
             {round.my_bet && <small>Your pick is saved</small>}
           </div>
@@ -2930,9 +2916,7 @@ function VirtualGamesWorkspace({ session, games, onLogin, isFocused, onCloseFocu
             disabled={saving || isSimulating || !outcomeKey}
             loading={saving}
           >
-            {round.is_demo
-              ? round.my_bet ? "Update practice pick" : "Practice pick"
-              : round.my_bet ? "Update prediction" : "Predict"}
+            {round.my_bet ? "Update prediction" : "Predict"}
           </ActionButton>
         </td>
       </tr>
@@ -2975,7 +2959,7 @@ function VirtualGamesWorkspace({ session, games, onLogin, isFocused, onCloseFocu
                 <div>
                   <h3>{game.name}</h3>
                   <span className={game.demo_only ? "practice-label" : "historical-label"}>
-                    {game.demo_only ? "Practice only · no money stakes" : "Historical rounds available"}
+                    {game.demo_only ? "Demo only · no money stakes" : "Historical rounds available"}
                   </span>
                   <p>{game.completed_matches} completed AusPlay matches recorded</p>
                   <small>
@@ -3199,6 +3183,20 @@ function VirtualGamesWorkspace({ session, games, onLogin, isFocused, onCloseFocu
                       <p className="eyebrow">PREDICTION BOARD</p>
                       <h3>{gameNames[activeRoundGroup[0]] || activeRoundGroup[0]}</h3>
                     </div>
+                    <div className="prediction-board-timer" role="timer">
+                      <strong>
+                        {centralTimer
+                          ? centralTimer.isSimulating ? "Result reveal in" : "Next lock in"
+                          : "Waiting for next round"}
+                      </strong>
+                      {centralTimer && (
+                        <span>
+                          {String(Math.floor(centralTimerSeconds / 60)).padStart(2, "0")}
+                          :
+                          {String(centralTimerSeconds % 60).padStart(2, "0")}
+                        </span>
+                      )}
+                    </div>
                     <strong>{activeRoundGroup[1].length} sets</strong>
                   </div>
                   <div className="virtual-game-table-scroll">
@@ -3230,15 +3228,15 @@ function VirtualGamesWorkspace({ session, games, onLogin, isFocused, onCloseFocu
                 {data.recent_bets.map((bet) => (
                   <article className="prediction-history-item" key={bet.round_id}>
                     <div>
-                      <strong>{gameNames[bet.game_id] || bet.game_id}: {bet.is_demo ? "practice round" : "historical prediction"}</strong>
+                      <strong>{gameNames[bet.game_id] || bet.game_id}: {bet.is_demo ? "demo round" : "historical prediction"}</strong>
                       <span>Your pick: {bet.outcome}</span>
                       {bet.result && <span>Past result: {bet.result}</span>}
                     </div>
                     <div className={`prediction-result ${bet.status}`}>
                       <span>{bet.status === "pending"
                         ? "Awaiting reveal"
-                        : bet.status === "demo_correct" ? "Practice pick correct"
-                          : bet.status === "demo_missed" ? "Practice pick missed"
+                        : bet.status === "demo_correct" ? "Demo pick correct"
+                          : bet.status === "demo_missed" ? "Demo pick missed"
                             : bet.status === "won" ? "Won"
                               : bet.status === "refunded" ? "Refunded" : "Not this time"}</span>
                       {bet.is_demo ? (
@@ -3263,8 +3261,8 @@ function VirtualGamesWorkspace({ session, games, onLogin, isFocused, onCloseFocu
                 {data.recent_rounds.map((pastRound) => (
                   <article className="prediction-history-item" key={pastRound.id}>
                     <div>
-                      <strong>{pastRound.game_name} · {pastRound.is_demo ? "practice simulation" : "historical match"}</strong>
-                      <span>{pastRound.is_demo ? "Practice only; no money involved" : `${pastRound.participant_count} anonymous players`}</span>
+                      <strong>{pastRound.game_name} · {pastRound.is_demo ? "demo simulation" : "historical match"}</strong>
+                      <span>{pastRound.is_demo ? "Demo only; no money involved" : `${pastRound.participant_count} anonymous players`}</span>
                     </div>
                     <div className="prediction-result">
                       <span>Past result</span>
