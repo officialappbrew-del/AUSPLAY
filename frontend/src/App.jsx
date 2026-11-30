@@ -2211,6 +2211,7 @@ function LudoBoard({ game, onRoll, onMove, actionPending }) {
   const { state, legal_moves: legalMoves, viewer, players } = game;
   const [fairnessStatus, setFairnessStatus] = useState("");
   const [selectedDieIndex, setSelectedDieIndex] = useState(0);
+  const [boardRotated, setBoardRotated] = useState(false);
   useEffect(() => setFairnessStatus(""), [game.room_id]);
   const remainingDice = Array.isArray(state.remaining_dice)
     ? state.remaining_dice
@@ -2392,11 +2393,54 @@ function LudoBoard({ game, onRoll, onMove, actionPending }) {
     }
   }
 
+  function renderPlayerChip(color) {
+    const player = state.players.find((candidate) => candidate.color === color);
+    if (!player) return null;
+
+    const isTurn = player.user_id === state.turn_user_id;
+    const homeCount = player.tokens.filter((progress) => progress === 57).length;
+    const trackCount = player.tokens.filter((progress) => progress >= 0 && progress < 57).length;
+    const name = players[player.color];
+    return (
+      <div className={`ludo-player-chip ${color}${isTurn ? " active" : ""}`}>
+        <div className="ludo-player-chip-heading">
+          <strong>
+            <TurnIndicator
+              playerName={name}
+              isTurn={isTurn}
+              gameActive={state.status === "active"}
+              turnStartedAt={game.turn_started_at}
+            />
+            <PlayerProfileLink username={name}>{name}</PlayerProfileLink>
+          </strong>
+          {player.user_id === viewer.user_id && <span className="ludo-player-you">You</span>}
+        </div>
+        <span className="ludo-player-chip-meta">
+          {color} · {trackCount} out · {homeCount} home
+        </span>
+      </div>
+    );
+  }
+
   return (
     <div className="ludo-layout">
-      <div className="ludo-board-wrap">
-        <div className="ludo-board" role="grid" aria-label="Ludo board">
-          {boardCells}
+      <div className="ludo-board-area">
+        <div className="ludo-board-toolbar">
+          <RotateBoardButton
+            rotated={boardRotated}
+            onClick={() => setBoardRotated((rotated) => !rotated)}
+          />
+        </div>
+        <div className={`ludo-board-stage${boardRotated ? " rotated" : ""}`}>
+          <div className="ludo-player-position red">{renderPlayerChip("red")}</div>
+          <div className="ludo-player-position green">{renderPlayerChip("green")}</div>
+          <div className="ludo-board-wrap">
+            <div className="ludo-board" role="grid" aria-label="Ludo board">
+              {boardCells}
+            </div>
+          </div>
+          <div className="ludo-player-position blue">{renderPlayerChip("blue")}</div>
+          <div className="ludo-player-position yellow">{renderPlayerChip("yellow")}</div>
         </div>
       </div>
       <aside className="ludo-sidebar">
@@ -2481,29 +2525,6 @@ function LudoBoard({ game, onRoll, onMove, actionPending }) {
               )}
             </details>
           )}
-        </div>
-        <div className="ludo-players card">
-          <h3>Players</h3>
-          {state.players.map((player) => {
-            const homeCount = player.tokens.filter((progress) => progress === 57).length;
-            const trackCount = player.tokens.filter((progress) => progress >= 0 && progress < 57).length;
-            return (
-              <div className={`ludo-player-row ${player.color}`} key={player.user_id}>
-                <span className={`ludo-player-dot ${player.color}`} aria-hidden="true" />
-                <div className="ludo-player-name">
-                  <strong>{players[player.color]}</strong>
-                  <span>{player.color}{player.user_id === viewer.user_id ? " · You" : ""}</span>
-                </div>
-                <span className="ludo-player-count">{trackCount} out · {homeCount} home</span>
-                <TurnIndicator
-                  playerName={players[player.color]}
-                  isTurn={player.user_id === state.turn_user_id}
-                  gameActive={state.status === "active"}
-                  turnStartedAt={game.turn_started_at}
-                />
-              </div>
-            );
-          })}
         </div>
       </aside>
     </div>
