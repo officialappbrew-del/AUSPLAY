@@ -3819,7 +3819,7 @@ const WHOT_ACTION_LABELS = {
   14: "General market",
   20: "Change suit",
 };
-const WHOT_HAND_PAGE_SIZE = 6;
+const WHOT_HAND_PAGE_SIZE = 12;
 
 function WhotSuitSymbol({ suit, style }) {
   let shape;
@@ -3948,29 +3948,29 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
                 <WhotCardFace number={state.discard_top.number} suit={state.discard_top.suit} />
               </span>
             </div>
-          </div>
-          <div className="whot-table-controls">
-            {resultMessage && <p className="whot-result" role="status">{resultMessage}</p>}
-            {hasPlayableWhot && (
-              <label className="whot-suit-picker">
-                Next suit
-                <select value={chosenSuit} onChange={(event) => setChosenSuit(event.target.value)}>
-                  {["circle", "triangle", "cross", "square", "star"].map((suit) => (
-                    <option key={suit} value={suit}>{WHOT_SUIT_NAMES[suit]}</option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {canDraw && (
-              <ActionButton
-                className="btn whot-draw-button"
-                aria-label="Draw a card"
-                onClick={onDraw}
-                disabled={actionPending}
-              >
-                {actionPending ? "Drawing..." : "Draw card"}
-              </ActionButton>
-            )}
+            <div className="whot-table-controls">
+              {resultMessage && <p className="whot-result" role="status">{resultMessage}</p>}
+              {hasPlayableWhot && (
+                <label className="whot-suit-picker">
+                  Next suit
+                  <select value={chosenSuit} onChange={(event) => setChosenSuit(event.target.value)}>
+                    {["circle", "triangle", "cross", "square", "star"].map((suit) => (
+                      <option key={suit} value={suit}>{WHOT_SUIT_NAMES[suit]}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {canDraw && (
+                <ActionButton
+                  className="btn whot-draw-button"
+                  aria-label="Draw a card"
+                  onClick={onDraw}
+                  disabled={actionPending}
+                >
+                  {actionPending ? "Drawing..." : "Draw card"}
+                </ActionButton>
+              )}
+            </div>
           </div>
         </div>
         {viewerPlayer && (
@@ -3990,8 +3990,8 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
                   className="link whot-page-arrow"
                   onClick={() => setHandPage(Math.max(0, visibleHandPage - 1))}
                   disabled={visibleHandPage === 0}
-                  aria-label="Show previous six cards"
-                  title="Previous six cards"
+                  aria-label="Show previous twelve cards"
+                  title="Previous twelve cards"
                 >
                   ←
                 </ActionButton>
@@ -4002,8 +4002,8 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
                   className="link whot-page-arrow"
                   onClick={() => setHandPage(Math.min(handPageCount - 1, visibleHandPage + 1))}
                   disabled={visibleHandPage >= handPageCount - 1}
-                  aria-label="Show next six cards"
-                  title="Next six cards"
+                  aria-label="Show next twelve cards"
+                  title="Next twelve cards"
                 >
                   →
                 </ActionButton>
