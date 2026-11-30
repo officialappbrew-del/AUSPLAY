@@ -549,10 +549,11 @@ textarea { width:100%; min-height:96px; resize:vertical; border-radius:8px; bord
 .fairness-info > summary { cursor:pointer; color:var(--accent); }
 .ludo-layout { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(250px,.65fr); gap:20px; align-items:start; }
 .ludo-board-area { min-width:0; }
-.ludo-board-toolbar { display:flex; align-items:center; justify-content:space-between; gap:10px; width:min(100%,720px); margin:0 auto 6px; }
+.ludo-board-toolbar { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px; width:min(100%,720px); margin:0 auto 6px; }
+.ludo-board-actions { display:flex; align-items:center; gap:8px; }
 .ludo-board-stage { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-areas:"red green" "board board" "blue yellow"; align-items:center; gap:8px; width:min(100%,720px); margin-inline:auto; transform-origin:center; transition:transform .24s ease; }
 @supports (height:100dvh) {
-  .ludo-board-stage { width:min(100%,720px,max(280px,calc(100dvh - 350px))); }
+  .ludo-board-stage { width:min(100%,720px,max(280px,calc(100dvh - 400px))); }
 }
 .ludo-board-stage.rotated { transform:rotate(180deg); }
 .ludo-player-position { min-width:0; }
@@ -882,6 +883,12 @@ footer { border-top:1px solid var(--border); padding:32px 0 48px; color:var(--mu
   .golf-layout { grid-template-columns:1fr; }
   .solo-draughts-layout { grid-template-columns:1fr; }
   .ludo-layout { grid-template-columns:1fr; }
+  .ludo-board-toolbar { gap:4px; }
+  .ludo-dice-row,.ludo-board-actions { gap:4px; }
+  .ludo-die-choice { gap:2px; padding:2px; }
+  .ludo-die-choice .ludo-die-face { width:42px; height:42px; padding:5px; }
+  .ludo-die-label { font-size:8px; }
+  .ludo-roll-button { min-width:128px; padding-right:10px; padding-left:10px; }
   .whot-layout,.whot-main { grid-template-columns:1fr; gap:8px; }
   .whot-table { gap:8px; padding:10px; }
   .whot-table-header { grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); gap:8px; }
@@ -946,6 +953,9 @@ footer { border-top:1px solid var(--border); padding:32px 0 48px; color:var(--mu
   .game-card-art { margin-right:-8px; margin-left:-8px; }
   .game-card h3 { font-size:16px; }
   .game-card-action { font-size:12px; }
+  .ludo-die-choice .ludo-die-face { width:36px; height:36px; padding:4px; }
+  .ludo-die-face .pip::after { width:5px; height:5px; }
+  .ludo-roll-button { min-width:104px; padding-right:6px; padding-left:6px; font-size:12px; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior:auto; }

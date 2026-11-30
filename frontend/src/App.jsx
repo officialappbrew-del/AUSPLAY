@@ -2426,17 +2426,55 @@ function LudoBoard({ game, onRoll, onMove, actionPending }) {
     <div className="ludo-layout">
       <div className="ludo-board-area">
         <div className="ludo-board-toolbar">
-          <ActionButton
-            className="btn ludo-roll-button"
-            onClick={onRoll}
-            disabled={!canRoll || actionPending}
+          <div
+            className="ludo-dice-row"
+            role="group"
+            aria-label="Dice rolled. Choose one die to move a token."
           >
-            {actionPending ? "Rolling..." : "Roll both dice"}
-          </ActionButton>
-          <RotateBoardButton
-            rotated={boardRotated}
-            onClick={() => setBoardRotated((rotated) => !rotated)}
-          />
+            {displayDice.map((value, dieIndex) => {
+              const dieAvailable = remainingDice.includes(dieIndex);
+              const skipped = state.skipped_dice?.includes(dieIndex);
+              return (
+                <button
+                  type="button"
+                  className={`ludo-die-choice${dieAvailable ? " available" : ""}${selectedDieIndex === dieIndex && dieAvailable ? " selected" : ""}${skipped ? " skipped" : ""}`}
+                  key={dieIndex}
+                  onClick={() => setSelectedDieIndex(dieIndex)}
+                  disabled={!dieAvailable || !viewer.is_turn || actionPending}
+                  aria-pressed={selectedDieIndex === dieIndex && dieAvailable}
+                  aria-label={
+                    value
+                      ? `Die ${dieIndex + 1} shows ${value}${skipped ? ", no legal move" : ""}`
+                      : `Die ${dieIndex + 1}, not rolled`
+                  }
+                  title={dieAvailable ? `Select die ${dieIndex + 1}` : `Die ${dieIndex + 1}`}
+                >
+                  <span className="ludo-die-label">DIE {dieIndex + 1}</span>
+                  <span className={`ludo-die-face${value ? "" : " empty"}`} aria-hidden="true">
+                    {Array.from({ length: 9 }, (_, index) => (
+                      <span
+                        className={LUDO_DIE_PIPS[value]?.includes(index) ? "pip" : ""}
+                        key={index}
+                      />
+                    ))}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="ludo-board-actions">
+            <ActionButton
+              className="btn ludo-roll-button"
+              onClick={onRoll}
+              disabled={!canRoll || actionPending}
+            >
+              {actionPending ? "Rolling..." : "Roll both dice"}
+            </ActionButton>
+            <RotateBoardButton
+              rotated={boardRotated}
+              onClick={() => setBoardRotated((rotated) => !rotated)}
+            />
+          </div>
         </div>
         <div className={`ludo-board-stage${boardRotated ? " rotated" : ""}`}>
           <div className="ludo-player-position red">{renderPlayerChip("red")}</div>
@@ -2456,38 +2494,6 @@ function LudoBoard({ game, onRoll, onMove, actionPending }) {
             <div>
               <span className="eyebrow">{state.status === "finished" ? "GAME OVER" : "CURRENT TURN"}</span>
               <strong>{currentPlayerName || "Waiting for player"}</strong>
-            </div>
-            <div className="ludo-dice-row" aria-label="Dice rolled">
-              {displayDice.map((value, dieIndex) => {
-                const dieAvailable = remainingDice.includes(dieIndex);
-                const skipped = state.skipped_dice?.includes(dieIndex);
-                return (
-                  <button
-                    type="button"
-                    className={`ludo-die-choice${dieAvailable ? " available" : ""}${selectedDieIndex === dieIndex && dieAvailable ? " selected" : ""}${skipped ? " skipped" : ""}`}
-                    key={dieIndex}
-                    onClick={() => setSelectedDieIndex(dieIndex)}
-                    disabled={!dieAvailable || !viewer.is_turn || actionPending}
-                    aria-pressed={selectedDieIndex === dieIndex && dieAvailable}
-                    aria-label={
-                      value
-                        ? `Die ${dieIndex + 1} shows ${value}${skipped ? ", no legal move" : ""}`
-                        : `Die ${dieIndex + 1}, not rolled`
-                    }
-                    title={dieAvailable ? `Select die ${dieIndex + 1}` : `Die ${dieIndex + 1}`}
-                  >
-                    <span className="ludo-die-label">DIE {dieIndex + 1}</span>
-                    <span className={`ludo-die-face${value ? "" : " empty"}`} aria-hidden="true">
-                      {Array.from({ length: 9 }, (_, index) => (
-                        <span
-                          className={LUDO_DIE_PIPS[value]?.includes(index) ? "pip" : ""}
-                          key={index}
-                        />
-                      ))}
-                    </span>
-                  </button>
-                );
-              })}
             </div>
           </div>
           <p>
