@@ -144,6 +144,20 @@ export const requestWalletWithdrawal = (token, withdrawal) =>
     method: "POST",
     body: JSON.stringify(withdrawal),
   }, token);
+export const getAdminUsers = (token, search = "", limit = 25, offset = 0) => {
+  const params = new URLSearchParams({ search, limit: String(limit), offset: String(offset) });
+  return request(`/admin/users?${params}`, {}, token);
+};
+export const updateAdminUser = (token, userId, changes) =>
+  request(`/admin/users/${userId}`, {
+    method: "PATCH",
+    body: JSON.stringify(changes),
+  }, token);
+export const updateAdminUserStatus = (token, userId, isActive) =>
+  request(`/admin/users/${userId}/status`, {
+    method: "PATCH",
+    body: JSON.stringify({ is_active: isActive }),
+  }, token);
 export const getAdminWalletTopups = (token) => request("/admin/wallet/topups", {}, token);
 export const createAdminWalletTopup = (token, topup) =>
   request("/admin/wallet/topups", {

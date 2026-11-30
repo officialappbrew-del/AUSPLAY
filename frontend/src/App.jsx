@@ -1117,7 +1117,368 @@ function HostWorkspace({
   );
 }
 
-function AdminWorkspace({ session, onRulebooksChange, onNotice }) {
+function AdminUsersWorkspace({ session }) {
+  const [users, setUsers] = useState([]);
+  const [totalUsers, setTotalUsers] = useState(0);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
+  const [reloadVersion, setReloadVersion] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [selectedUserId, setSelectedUserId] = useState(null);
+  const [draft, setDraft] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [statusPending, setStatusPending] = useState(false);
+  const [confirmDeactivation, setConfirmDeactivation] = useState(false);
+  const [feedback, setFeedback] = useState(null);
+  const pageSize = 25;
+
+  useEffect(() => {
+    let stopped = false;
+    setLoading(true);
+    setLoadError("");
+    const timer = window.setTimeout(() => {
+      api.getAdminUsers(session.token, search, pageSize, page * pageSize)
+        .then((result) => {
+          if (stopped) return;
+          setUsers(result.users);
+          setTotalUsers(result.total);
+        })
+        .catch((error) => {
+          if (!stopped) setLoadError(error.message);
+        })
+        .finally(() => {
+          if (!stopped) setLoading(false);
+        });
+    }, 200);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [session.token, search, page, reloadVersion]);
+
+  const selectedUser = users.find((item) => item.id === selectedUserId);
+  const pageCount = Math.max(1, Math.ceil(totalUsers / pageSize));
+
+  function chooseUser(item) {
+    setSelectedUserId(item.id);
+    setDraft({
+      display_name: item.display_name,
+      email: item.email || "",
+      role: item.role,
+    });
+    setFeedback(null);
+    setConfirmDeactivation(false);
+    if (window.matchMedia("(max-width: 1000px)").matches) {
+      window.setTimeout(() => {
+        document.getElementById("admin-user-details-heading")?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      }, 0);
+    }
+  }
+
+  function replaceUser(updated) {
+    setUsers((current) => current.map((item) => (
+      item.id === updated.id ? updated : item
+    )));
+  }
+
+  async function saveUser(event) {
+    event.preventDefault();
+    if (!selectedUser || !draft || saving) return;
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const updated = await api.updateAdminUser(session.token, selectedUser.id, {
+        display_name: draft.display_name.trim(),
+        email: draft.email.trim() || null,
+        role: draft.role,
+      });
+      replaceUser(updated);
+      setDraft({
+        display_name: updated.display_name,
+        email: updated.email || "",
+        role: updated.role,
+      });
+      setFeedback({ type: "success", message: "User details saved." });
+    } catch (error) {
+      setFeedback({ type: "error", message: `Could not save user details: ${error.message}` });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function changeUserStatus(isActive) {
+    if (!selectedUser || statusPending) return;
+    setStatusPending(true);
+    setFeedback(null);
+    try {
+      const updated = await api.updateAdminUserStatus(
+        session.token,
+        selectedUser.id,
+        isActive,
+      );
+      replaceUser(updated);
+      setConfirmDeactivation(false);
+      setFeedback({
+        type: "success",
+        message: isActive
+          ? `@${updated.username} is active again.`
+          : `@${updated.username} was deactivated. Wallet and history records were retained.`,
+      });
+    } catch (error) {
+      setFeedback({ type: "error", message: `Could not update account status: ${error.message}` });
+    } finally {
+      setStatusPending(false);
+    }
+  }
+
+  return (
+    <div className="admin-users">
+      <div className="admin-users-intro">
+        <div>
+          <h3>Users</h3>
+          <p>Search accounts, review balances, and manage profile access.</p>
+        </div>
+        <span className="admin-users-count">{totalUsers.toLocaleString()} accounts</span>
+      </div>
+      <div className="admin-users-toolbar">
+        <label>
+          Search users
+          <input
+            type="search"
+            value={search}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setPage(0);
+              setSelectedUserId(null);
+              setDraft(null);
+            }}
+            placeholder="Username, display name, or email"
+          />
+        </label>
+        <span>Page {page + 1} of {pageCount}</span>
+      </div>
+      <div className="admin-users-layout">
+        <div className="admin-users-list">
+      {loadError && (
+        <div className="admin-users-error">
+          <p role="alert">Could not load users: {loadError}</p>
+          <ActionButton
+            className="link"
+            onClick={() => setReloadVersion((current) => current + 1)}
+          >
+            Try again
+          </ActionButton>
+        </div>
+      )}
+      {loading && <p className="login-prompt" role="status">Loading users...</p>}
+      {!loading && !loadError && users.length === 0 && (
+        <p className="empty-state">No users matched that search.</p>
+      )}
+      {!loading && !loadError && users.length > 0 && (
+        <>
+          <div className="admin-table-scroll admin-users-table-scroll" role="region" aria-label="Platform users" tabIndex={0}>
+            <table className="admin-data-table admin-users-table">
+              <thead>
+                <tr>
+                  <th scope="col">User</th>
+                  <th scope="col">Role</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Available</th>
+                  <th scope="col">Locked</th>
+                  <th scope="col">Joined</th>
+                  <th scope="col"><span className="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {users.map((item) => (
+                  <tr key={item.id} className={selectedUserId === item.id ? "selected" : ""}>
+                    <td>
+                      <strong>{item.display_name}</strong>
+                      <span className="admin-user-identity">@{item.username}</span>
+                      <span className="admin-user-identity">{item.email || "No email address"}</span>
+                    </td>
+                    <td><span className={`admin-role-badge ${item.role}`}>{item.role}</span></td>
+                    <td>
+                      <span className={`admin-status-badge ${item.is_active ? "active" : "inactive"}`}>
+                        {item.is_active ? "Active" : "Deactivated"}
+                      </span>
+                    </td>
+                    <td>{formatNaira(item.available_kobo)}</td>
+                    <td>{formatNaira(item.locked_kobo)}</td>
+                    <td>{new Date(item.created_at).toLocaleDateString()}</td>
+                    <td>
+                      <ActionButton className="link" onClick={() => chooseUser(item)}>
+                        Manage
+                      </ActionButton>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="admin-users-pagination">
+            <ActionButton
+              className="link"
+              disabled={page === 0}
+              onClick={() => setPage((current) => Math.max(0, current - 1))}
+            >
+              Previous
+            </ActionButton>
+            <span>{totalUsers === 0 ? 0 : page * pageSize + 1}–{Math.min((page + 1) * pageSize, totalUsers)} of {totalUsers}</span>
+            <ActionButton
+              className="link"
+              disabled={page + 1 >= pageCount}
+              onClick={() => setPage((current) => Math.min(pageCount - 1, current + 1))}
+            >
+              Next
+            </ActionButton>
+          </div>
+        </>
+      )}
+        </div>
+        <div className="admin-users-details-column">
+      {selectedUser && draft && (
+        <section className="card admin-user-details" aria-labelledby="admin-user-details-heading">
+          <div className="admin-user-details-heading">
+            <div>
+              <p className="eyebrow">ACCOUNT DETAILS</p>
+              <h3 id="admin-user-details-heading">@{selectedUser.username}</h3>
+            </div>
+            <span className={`admin-status-badge ${selectedUser.is_active ? "active" : "inactive"}`}>
+              {selectedUser.is_active ? "Active" : "Deactivated"}
+            </span>
+          </div>
+          <p className="admin-user-member-since">
+            Joined {new Date(selectedUser.created_at).toLocaleString()}
+            {" · "}
+            {selectedUser.email_verified ? "Email verified" : "Email not verified"}
+          </p>
+          <div className="admin-user-wallet-summary">
+            <div><span>Available balance</span><strong>{formatNaira(selectedUser.available_kobo)}</strong></div>
+            <div><span>Locked balance</span><strong>{formatNaira(selectedUser.locked_kobo)}</strong></div>
+          </div>
+          <form className="admin-user-edit-form" onSubmit={saveUser}>
+            <label>
+              Display name
+              <input
+                value={draft.display_name}
+                onChange={(event) => setDraft((current) => ({
+                  ...current,
+                  display_name: event.target.value,
+                }))}
+                minLength={2}
+                maxLength={40}
+                required
+              />
+            </label>
+            <label>
+              Recovery email
+              <input
+                type="email"
+                value={draft.email}
+                onChange={(event) => setDraft((current) => ({
+                  ...current,
+                  email: event.target.value,
+                }))}
+                maxLength={254}
+              />
+            </label>
+            <label>
+              Role
+              <select
+                value={draft.role}
+                onChange={(event) => setDraft((current) => ({
+                  ...current,
+                  role: event.target.value,
+                }))}
+              >
+                <option value="player">Player</option>
+                <option value="host" disabled={selectedUser.role !== "host"}>
+                  Host (application-managed)
+                </option>
+                <option value="admin">Administrator</option>
+              </select>
+            </label>
+            <p className="admin-user-role-note">
+              Host access is granted through the Host application review, not this form.
+            </p>
+            <div className="queue-actions">
+              <ActionButton className="btn" type="submit" loading={saving}>
+                {saving ? "Saving..." : "Save changes"}
+              </ActionButton>
+              {selectedUser.is_active ? (
+                <ActionButton
+                  className="link admin-danger"
+                  type="button"
+                  onClick={() => setConfirmDeactivation(true)}
+                >
+                  Deactivate account
+                </ActionButton>
+              ) : (
+                <ActionButton
+                  className="btn-secondary"
+                  type="button"
+                  loading={statusPending}
+                  onClick={() => changeUserStatus(true)}
+                >
+                  Reactivate account
+                </ActionButton>
+              )}
+            </div>
+          </form>
+          {confirmDeactivation && (
+            <div className="admin-user-confirmation" role="alert">
+              <strong>Deactivate @{selectedUser.username}?</strong>
+              <p>
+                They will lose access. Wallet funds, match history, payments, and audit records will be retained; you can reactivate the account later.
+              </p>
+              <div className="queue-actions">
+                <ActionButton
+                  className="link"
+                  type="button"
+                  onClick={() => setConfirmDeactivation(false)}
+                >
+                  Cancel
+                </ActionButton>
+                <ActionButton
+                  className="btn admin-danger"
+                  type="button"
+                  loading={statusPending}
+                  onClick={() => changeUserStatus(false)}
+                >
+                  Confirm deactivation
+                </ActionButton>
+              </div>
+            </div>
+          )}
+          {feedback && (
+            <p
+              className={`admin-user-feedback ${feedback.type}`}
+              role={feedback.type === "error" ? "alert" : "status"}
+            >
+              {feedback.message}
+            </p>
+          )}
+        </section>
+      )}
+        {!selectedUser && (
+          <div className="card admin-user-empty">
+            <h4>Select an account</h4>
+            <p>Choose Manage in the users table to review balances and update account settings.</p>
+          </div>
+        )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AdminWorkspace({ session, onCloseFocus, onRulebooksChange, onNotice }) {
+  const [adminTab, setAdminTab] = useState("users");
   const [applications, setApplications] = useState([]);
   const [proposals, setProposals] = useState([]);
   const [reports, setReports] = useState([]);
@@ -1131,7 +1492,26 @@ function AdminWorkspace({ session, onRulebooksChange, onNotice }) {
     reference: "",
     reason: "",
   });
+  const [topupPending, setTopupPending] = useState(false);
+  const [topupFeedback, setTopupFeedback] = useState(null);
   const [withdrawalOtps, setWithdrawalOtps] = useState({});
+
+  function handleAdminTabKeyDown(event) {
+    const tabs = ["users", "operations"];
+    const selectedIndex = tabs.indexOf(adminTab);
+    let nextIndex = -1;
+    if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = tabs.length - 1;
+    else if (event.key === "ArrowRight") nextIndex = (selectedIndex + 1) % tabs.length;
+    else if (event.key === "ArrowLeft") nextIndex = (selectedIndex + tabs.length - 1) % tabs.length;
+    if (nextIndex < 0) return;
+    event.preventDefault();
+    const nextTab = tabs[nextIndex];
+    setAdminTab(nextTab);
+    window.requestAnimationFrame(() => {
+      document.getElementById(`admin-${nextTab}-tab`)?.focus();
+    });
+  }
 
   async function refreshQueues() {
     const [
@@ -1158,8 +1538,9 @@ function AdminWorkspace({ session, onRulebooksChange, onNotice }) {
   }
 
   useEffect(() => {
+    if (adminTab !== "operations") return;
     refreshQueues().catch((error) => onNotice(error.message));
-  }, [session.token]);
+  }, [session.token, adminTab]);
 
   async function reviewHost(applicationId, decision) {
     try {
@@ -1217,23 +1598,44 @@ function AdminWorkspace({ session, onRulebooksChange, onNotice }) {
 
   async function submitTopup(event) {
     event.preventDefault();
+    if (topupPending) return;
     const amountKobo = nairaToKobo(topup.amount);
     if (!Number.isInteger(amountKobo) || amountKobo < 100) {
-      onNotice("Enter a top-up amount of at least NGN 1.00.");
+      setTopupFeedback({
+        type: "error",
+        message: "Enter a top-up amount of at least NGN 1.00.",
+      });
       return;
     }
+    setTopupPending(true);
+    setTopupFeedback(null);
     try {
-      await api.createAdminWalletTopup(session.token, {
+      const result = await api.createAdminWalletTopup(session.token, {
         username: topup.username.trim(),
         amount_kobo: amountKobo,
         reference: topup.reference.trim(),
         reason: topup.reason.trim(),
       });
       setTopup({ username: "", amount: "", reference: "", reason: "" });
-      await refreshQueues();
-      onNotice("Wallet top-up recorded.");
+      try {
+        await refreshQueues();
+        setTopupFeedback({
+          type: "success",
+          message: `Top-up recorded for ${result.username}. Available balance: ${formatNaira(result.available_kobo)}.`,
+        });
+      } catch (error) {
+        setTopupFeedback({
+          type: "warning",
+          message: `Top-up recorded for ${result.username}, but recent top-ups could not refresh: ${error.message}`,
+        });
+      }
     } catch (error) {
-      onNotice(error.message);
+      setTopupFeedback({
+        type: "error",
+        message: `Top-up failed: ${error.message}`,
+      });
+    } finally {
+      setTopupPending(false);
     }
   }
 
@@ -1254,9 +1656,62 @@ function AdminWorkspace({ session, onRulebooksChange, onNotice }) {
   }
 
   return (
-    <section className="workflow-section" aria-label="Administrator tools">
-      <p className="eyebrow">ADMINISTRATION</p>
-      <h2>Review queue</h2>
+    <section id="admin" className="workflow-section admin-workspace" aria-label="Administrator tools">
+      <div className="admin-workspace-heading">
+        <div>
+          <p className="eyebrow">ADMINISTRATION</p>
+          <h2>Admin workspace</h2>
+          <p className="admin-workspace-description">
+            Manage platform accounts, wallets, and community activity.
+          </p>
+        </div>
+        <ActionButton className="link" onClick={onCloseFocus}>
+          Back to AusPlay
+        </ActionButton>
+      </div>
+      <div className="admin-workspace-tabs" role="tablist" aria-label="Administration sections">
+        <button
+          type="button"
+          id="admin-users-tab"
+          className={`admin-workspace-tab${adminTab === "users" ? " selected" : ""}`}
+          role="tab"
+          aria-selected={adminTab === "users"}
+          aria-controls="admin-users-panel"
+          tabIndex={adminTab === "users" ? 0 : -1}
+          onClick={() => setAdminTab("users")}
+          onKeyDown={handleAdminTabKeyDown}
+        >
+          Users
+        </button>
+        <button
+          type="button"
+          id="admin-operations-tab"
+          className={`admin-workspace-tab${adminTab === "operations" ? " selected" : ""}`}
+          role="tab"
+          aria-selected={adminTab === "operations"}
+          aria-controls="admin-operations-panel"
+          tabIndex={adminTab === "operations" ? 0 : -1}
+          onClick={() => setAdminTab("operations")}
+          onKeyDown={handleAdminTabKeyDown}
+        >
+          Wallets &amp; reviews
+        </button>
+      </div>
+      <div
+        id="admin-users-panel"
+        role="tabpanel"
+        aria-labelledby="admin-users-tab"
+        hidden={adminTab !== "users"}
+      >
+        <AdminUsersWorkspace session={session} />
+      </div>
+      <div
+        id="admin-operations-panel"
+        role="tabpanel"
+        aria-labelledby="admin-operations-tab"
+        hidden={adminTab !== "operations"}
+      >
+      <h3 className="admin-operations-title">Wallets and review queue</h3>
       <p className="section-note">
         Report review records outcomes; it does not automatically suspend accounts or change matches.
       </p>
@@ -1271,7 +1726,10 @@ function AdminWorkspace({ session, onRulebooksChange, onNotice }) {
               maxLength="32"
               required
               value={topup.username}
-              onChange={(event) => setTopup({ ...topup, username: event.target.value })}
+              onChange={(event) => {
+                setTopup((current) => ({ ...current, username: event.target.value }));
+                setTopupFeedback(null);
+              }}
             />
           </label>
           <label>
@@ -1282,7 +1740,10 @@ function AdminWorkspace({ session, onRulebooksChange, onNotice }) {
               step="0.01"
               required
               value={topup.amount}
-              onChange={(event) => setTopup({ ...topup, amount: event.target.value })}
+              onChange={(event) => {
+                setTopup((current) => ({ ...current, amount: event.target.value }));
+                setTopupFeedback(null);
+              }}
             />
           </label>
           <label>
@@ -1292,7 +1753,10 @@ function AdminWorkspace({ session, onRulebooksChange, onNotice }) {
               maxLength="80"
               required
               value={topup.reference}
-              onChange={(event) => setTopup({ ...topup, reference: event.target.value })}
+              onChange={(event) => {
+                setTopup((current) => ({ ...current, reference: event.target.value }));
+                setTopupFeedback(null);
+              }}
             />
           </label>
           <label>
@@ -1302,17 +1766,24 @@ function AdminWorkspace({ session, onRulebooksChange, onNotice }) {
               maxLength="240"
               required
               value={topup.reason}
-              onChange={(event) => setTopup({ ...topup, reason: event.target.value })}
+              onChange={(event) => {
+                setTopup((current) => ({ ...current, reason: event.target.value }));
+                setTopupFeedback(null);
+              }}
             />
           </label>
-          <ActionButton className="btn" type="submit">Record top-up</ActionButton>
-          <h4>Recent top-ups</h4>
-          {walletTopups.length ? walletTopups.slice(0, 8).map((item) => (
-            <article className="queue-item" key={item.reference}>
-              <strong>{item.username} · {formatNaira(item.amount_kobo)}</strong>
-              <p>{item.reference} · {item.reason}</p>
-            </article>
-          )) : <p>No wallet top-ups recorded.</p>}
+          <ActionButton className="btn" type="submit" loading={topupPending}>
+            {topupPending ? "Recording top-up..." : "Record top-up"}
+          </ActionButton>
+          {topupFeedback && (
+            <p
+              className={`wallet-topup-feedback ${topupFeedback.type}`}
+              role={topupFeedback.type === "error" ? "alert" : "status"}
+              aria-live={topupFeedback.type === "error" ? "assertive" : "polite"}
+            >
+              {topupFeedback.message}
+            </p>
+          )}
         </form>
         <div className="card workflow-card">
           <h3>Pending Paystack withdrawals ({walletWithdrawals.length})</h3>
@@ -1343,6 +1814,42 @@ function AdminWorkspace({ session, onRulebooksChange, onNotice }) {
           )) : <p>No withdrawals are waiting for transfer approval.</p>}
         </div>
       </div>
+      <section className="card admin-topup-history" aria-labelledby="admin-topup-history-heading">
+        <div className="admin-topup-history-heading">
+          <h3 id="admin-topup-history-heading">Recent top-ups</h3>
+          <span>{walletTopups.length} records</span>
+        </div>
+        {walletTopups.length ? (
+          <div className="admin-table-scroll" role="region" aria-label="Recent wallet top-ups" tabIndex={0}>
+            <table className="admin-data-table">
+              <thead>
+                <tr>
+                  <th scope="col">Date</th>
+                  <th scope="col">Username</th>
+                  <th scope="col">Amount</th>
+                  <th scope="col">Reference</th>
+                  <th scope="col">Audit reason</th>
+                </tr>
+              </thead>
+              <tbody>
+                {walletTopups.map((item) => (
+                  <tr key={item.reference}>
+                    <td>
+                      <time dateTime={item.created_at}>
+                        {new Date(item.created_at).toLocaleString()}
+                      </time>
+                    </td>
+                    <td>{item.username}</td>
+                    <td>{formatNaira(item.amount_kobo)}</td>
+                    <td className="admin-table-long-text">{item.reference}</td>
+                    <td className="admin-table-long-text">{item.reason}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : <p>No wallet top-ups recorded.</p>}
+      </section>
       <div className="admin-queues">
         <div className="card workflow-card">
           <h3>Host applications ({applications.length})</h3>
@@ -1460,6 +1967,7 @@ function AdminWorkspace({ session, onRulebooksChange, onNotice }) {
             </article>
           )) : <p>No open game disputes.</p>}
         </div>
+      </div>
       </div>
     </section>
   );
@@ -1806,8 +2314,13 @@ function TurnIndicator({ playerName, isTurn, gameActive = true, turnStartedAt })
 
 function TurnElapsedTime({ startedAt }) {
   const [clock, setClock] = useState(Date.now());
+  const [timerStartedAt, setTimerStartedAt] = useState(Date.now());
 
   useEffect(() => {
+    if (!Number.isFinite(Date.parse(startedAt))) return undefined;
+    const now = Date.now();
+    setTimerStartedAt(now);
+    setClock(now);
     const updateClockWhenVisible = () => {
       if (document.visibilityState === "visible") setClock(Date.now());
     };
@@ -1817,11 +2330,10 @@ function TurnElapsedTime({ startedAt }) {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", updateClockWhenVisible);
     };
-  }, []);
+  }, [startedAt]);
 
-  const startedAtMs = Date.parse(startedAt);
-  if (!Number.isFinite(startedAtMs)) return null;
-  const elapsedSeconds = Math.max(0, Math.floor((clock - startedAtMs) / 1000));
+  if (!Number.isFinite(Date.parse(startedAt))) return null;
+  const elapsedSeconds = Math.max(0, Math.floor((clock - timerStartedAt) / 1000));
   const hours = Math.floor(elapsedSeconds / 3600);
   const minutes = Math.floor((elapsedSeconds % 3600) / 60);
   const seconds = elapsedSeconds % 60;
@@ -2002,6 +2514,7 @@ function NavigationIcon({ name }) {
     bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" /><path d="M10 21h4" /></>,
     predict: <><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3" /><path d="M12 2v3M22 12h-3M12 22v-3M2 12h3" /></>,
     profile: <><circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></>,
+    admin: <><circle cx="12" cy="12" r="3" /><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M19.07 4.93l-1.42 1.42M6.35 17.65l-1.42 1.42" /></>,
   };
   return (
     <svg
@@ -4864,6 +5377,9 @@ function HomeApp() {
   const [practiceRoomsFocused, setPracticeRoomsFocused] = useState(
     () => window.location.hash === "#practice-rooms",
   );
+  const [adminWorkspaceFocused, setAdminWorkspaceFocused] = useState(
+    () => window.location.hash === "#admin",
+  );
   const authRedirectTimer = useRef(null);
   const restoredResumeUsername = useRef("");
   const [selectedSquare, setSelectedSquare] = useState(null);
@@ -4915,6 +5431,14 @@ function HomeApp() {
     && !soloGameOpen
     && !roomFocus
     && !practiceRoomsFocus,
+  );
+  const adminFocus = Boolean(
+    session?.role === "admin"
+    && adminWorkspaceFocused
+    && !gameFocus
+    && !roomFocus
+    && !practiceRoomsFocus
+    && !predictionFocus,
   );
   const unreadInvitations = roomInvitations.filter(
     (invitation) => !readInvitationKeys.has(roomInvitationReadKey(invitation)),
@@ -5526,6 +6050,7 @@ function HomeApp() {
     if (event) event.preventDefault();
     setPracticeRoomsFocused(true);
     setVirtualGamesFocused(false);
+    setAdminWorkspaceFocused(false);
     window.history.replaceState(
       {},
       "",
@@ -5547,6 +6072,7 @@ function HomeApp() {
     event.preventDefault();
     setVirtualGamesFocused(true);
     setPracticeRoomsFocused(false);
+    setAdminWorkspaceFocused(false);
     window.history.replaceState(
       {},
       "",
@@ -5556,6 +6082,30 @@ function HomeApp() {
 
   function closeVirtualGames() {
     setVirtualGamesFocused(false);
+    window.history.replaceState(
+      {},
+      "",
+      `${window.location.pathname}${window.location.search}`,
+    );
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function openAdminWorkspace(event) {
+    if (event) event.preventDefault();
+    if (session?.role !== "admin") return;
+    setAdminWorkspaceFocused(true);
+    setPracticeRoomsFocused(false);
+    setVirtualGamesFocused(false);
+    window.history.replaceState(
+      {},
+      "",
+      `${window.location.pathname}${window.location.search}#admin`,
+    );
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function closeAdminWorkspace() {
+    setAdminWorkspaceFocused(false);
     window.history.replaceState(
       {},
       "",
@@ -5993,6 +6543,7 @@ function HomeApp() {
       return;
     }
     setSession(null);
+    setAdminWorkspaceFocused(false);
     setProfileSummary(null);
     setProfileOpen(false);
     setNotice("");
@@ -6011,7 +6562,7 @@ function HomeApp() {
     .join("");
 
   return (
-    <div id="home" className={`page${showSelectedGameOptions && selectedGame ? " has-mobile-game-options" : ""}${gameFocus ? " game-focus" : ""}${roomFocus ? " room-focus" : ""}${practiceRoomsFocus ? " practice-rooms-focus" : ""}${predictionFocus ? " prediction-focus" : ""}`}>
+    <div id="home" className={`page${showSelectedGameOptions && selectedGame ? " has-mobile-game-options" : ""}${gameFocus ? " game-focus" : ""}${roomFocus ? " room-focus" : ""}${practiceRoomsFocus ? " practice-rooms-focus" : ""}${predictionFocus ? " prediction-focus" : ""}${adminFocus ? " admin-focus" : ""}`}>
       <ControllerNavigation />
       <nav className="site-nav">
         <span className="logo">Aus<b>Play</b></span>
@@ -6020,6 +6571,9 @@ function HomeApp() {
           <a className="nav-anchor" href="#games">Games</a>
           <a className="nav-anchor" href="#practice-rooms" onClick={openPracticeRooms}>Practice Rooms</a>
           <a className="nav-anchor" href="#predictions" onClick={openVirtualGames}>Virtual Games</a>
+          {session?.role === "admin" && (
+            <a className="nav-anchor" href="#admin" onClick={openAdminWorkspace}>Administration</a>
+          )}
         </div>
         <div className="nav-links">
           {session ? (
@@ -6052,7 +6606,7 @@ function HomeApp() {
           )}
         </div>
       </nav>
-      <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
+      <nav className={`mobile-bottom-nav${session?.role === "admin" ? " has-admin-link" : ""}`} aria-label="Mobile navigation">
         <a href="#home" aria-label="Home">
           <NavigationIcon name="home" />
           <small>Home</small>
@@ -6069,12 +6623,18 @@ function HomeApp() {
           <NavigationIcon name="predict" />
           <small>Virtual</small>
         </a>
+        {session?.role === "admin" && (
+          <a href="#admin" aria-label="Administration" onClick={openAdminWorkspace}>
+            <NavigationIcon name="admin" />
+            <small>Admin</small>
+          </a>
+        )}
         <button type="button" onClick={openProfile} aria-label="Profile">
           <NavigationIcon name="profile" />
           <small>Profile</small>
         </button>
       </nav>
-      {session && (gameFocus || roomFocus || practiceRoomsFocus || predictionFocus) && (
+      {session && (gameFocus || roomFocus || practiceRoomsFocus || predictionFocus || adminFocus) && (
         <RoomInvitationBell
           unreadCount={unreadInvitations.length}
           error={Boolean(notificationError)}
@@ -6327,9 +6887,10 @@ function HomeApp() {
           onNotice={setNotice}
         />
       )}
-      {session?.role === "admin" && (
+      {session?.role === "admin" && adminFocus && (
         <AdminWorkspace
           session={session}
+          onCloseFocus={closeAdminWorkspace}
           onRulebooksChange={setRulebooks}
           onNotice={setNotice}
         />

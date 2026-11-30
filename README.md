@@ -1,3 +1,6 @@
+
+
+
 # AusPlay
 
 React (Vite) frontend + FastAPI backend. The current MVP foundation includes account
@@ -76,6 +79,29 @@ pending deposit. The Paystack secret must be configured on the backend, and the 
 must point to `/payments/paystack/webhook`. Keep deposits and withdrawals disabled until the
 Paystack account, webhook, and supported jurisdiction are configured and verified.
 
+For testing only, the wallet funding script supports `--test-mode`. Local databases require
+`AUSPLAY_ENV=test` (or `development`) and SQLite or PostgreSQL at `localhost`, `127.0.0.1`, or
+`::1`. A remote staging PostgreSQL database additionally requires `AUSPLAY_ENV=staging`, the
+`--allow-remote-staging-test-credits` flag, and `AUSPLAY_TEST_DATABASE_HOST` set to the exact
+database hostname. It records explicitly labeled test credits without payment references. Create
+the administrator and test player accounts in that database first. Never enable this mode on
+production.
+
+```powershell
+$env:AUSPLAY_ENV = "test"
+Set-Location C:\Users\HP\Desktop\ausplay\backend
+python -m app.fund_verified_wallets --admin adminappcom --test-mode --test-run-id wallet-test-01
+python -m app.fund_verified_wallets --admin adminappcom --test-mode --test-run-id wallet-test-01 --apply
+
+```
+
+The first command is a dry run. The second applies test credits to the configured isolated test
+database. Use a new test-run ID for each separate test credit. Never use test mode against production.
+
+For a remote staging database, set `AUSPLAY_ENV=staging` and
+`AUSPLAY_TEST_DATABASE_HOST` to the hostname from its `DATABASE_URL` (without username,
+password, or port), then add `--allow-remote-staging-test-credits` to both test-mode commands.
+
 These features handle money and are not a substitute for legal, payment-provider, age, KYC,
 consumer-protection, or responsible-play review. Do not launch them to users until the required
 approvals, controls, and operational procedures are in place.
@@ -91,6 +117,11 @@ To bootstrap an administrator, first create and verify the account, then run
 `alembic upgrade head` followed by `python -m app.admin_cli USERNAME` from the `backend`
 directory. This local command promotes an existing account; there is no public endpoint
 for granting administrator access.
+
+The admin workspace includes a searchable, paginated user directory with profile and wallet
+details. Administrators can edit display names and recovery emails, change player/admin roles,
+and deactivate or reactivate accounts. Deactivation revokes access but retains wallet, payment,
+match, and audit records; Host access continues to be managed through application review.
 
 Signed-in players can choose visible-tab break reminders (30, 60, 90, or 120 minutes, or off).
 These reminders are optional and are not a hard play-time limit. Players can dispute a finished
@@ -125,3 +156,12 @@ Open http://localhost:5173
 
 Database schema changes are managed with Alembic. See [DEPLOYMENT.md](./DEPLOYMENT.md)
 for initial setup, existing-database adoption, and the migration workflow.
+
+
+
+
+python -m app.fund_verified_wallets --admin adminappcom --reference-ekenehanson1212 "REAL_REFERENCE_1" --reference-timothy "REAL_REFERENCE_2" --reason "Verified cleared payments"
+
+Set-Location C:\Users\HP\Desktop\ausplay\backend
+alembic upgrade head
+python -m app.admin_cli adminappcom
