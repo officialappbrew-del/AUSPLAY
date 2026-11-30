@@ -4147,6 +4147,244 @@ function PoloScorecard({ game, onSubmitScore, actionPending }) {
   );
 }
 
+function SnookerTable({ game, onTakeShot, actionPending }) {
+  const { state, players, viewer } = game;
+  const tableRef = useRef(null);
+  const [aimPoint, setAimPoint] = useState(null);
+  const [power, setPower] = useState(0.65);
+  const [cuePlacement, setCuePlacement] = useState(null);
+  const [cuePlaced, setCuePlaced] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const currentPlayer = state.players.find(
+    (player) => player.user_id === state.turn_user_id,
+  );
+  const cue = state.balls.find((ball) => ball.id === "cue");
+  const cueX = cuePlacement?.x ?? cue?.x ?? 200;
+  const cueY = cuePlacement?.y ?? cue?.y ?? 300;
+  const isFinished = state.status === "finished";
+  const targetName = state.ball_on === "any_color"
+    ? "any colour"
+    : `the ${state.ball_on}`;
+  const status = isFinished
+    ? state.winner_user_ids.length > 1
+      ? "The match is tied."
+      : `${players[state.winner_user_ids[0]]} wins the match.`
+    : viewer.is_turn
+      ? state.ball_in_hand && !cuePlaced
+        ? "Place the cue ball inside the D."
+        : `Your shot · on ${targetName}.`
+      : `Waiting for ${players[currentPlayer?.user_id]} · on ${targetName}.`;
+
+  useEffect(() => {
+    setAimPoint(null);
+    setCuePlacement(null);
+    setCuePlaced(false);
+    setDragging(false);
+  }, [game.version]);
+
+  function getPoint(event) {
+    const bounds = tableRef.current?.getBoundingClientRect();
+    if (!bounds) return null;
+    return {
+      x: (event.clientX - bounds.left) * (1200 / bounds.width),
+      y: (event.clientY - bounds.top) * (600 / bounds.height),
+    };
+  }
+
+  function handlePointerDown(event) {
+    if (!viewer.is_turn || actionPending || isFinished) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const point = getPoint(event);
+    if (!point) return;
+    if (state.ball_in_hand && !cuePlaced) {
+      if (
+        point.x < 82.5
+        || point.x > 250
+        || Math.hypot(point.x - 250, point.y - 300) > 85
+      ) return;
+      setCuePlacement(point);
+      setCuePlaced(true);
+      return;
+    }
+    setDragging(true);
+    setAimPoint(point);
+  }
+
+  function handlePointerMove(event) {
+    if (!dragging || !viewer.is_turn || actionPending) return;
+    const point = getPoint(event);
+    if (point) setAimPoint(point);
+  }
+
+  function handlePointerUp(event) {
+    if (!dragging) return;
+    const point = getPoint(event);
+    setDragging(false);
+    if (!point) return;
+    const angle = Math.atan2(point.y - cueY, point.x - cueX);
+    if (Math.hypot(point.x - cueX, point.y - cueY) < 18) return;
+    setAimPoint(null);
+    onTakeShot({
+      angle,
+      power,
+      ...(state.ball_in_hand && cuePlacement
+        ? { cue_x: cuePlacement.x, cue_y: cuePlacement.y }
+        : {}),
+    });
+  }
+
+  const pocketPositions = [
+    [70, 60], [600, 60], [1130, 60],
+    [70, 540], [600, 540], [1130, 540],
+  ];
+  const ballColors = {
+    cue: "#fff",
+    red: "#bd2d32",
+    yellow: "#f4d532",
+    green: "#21864c",
+    brown: "#704226",
+    blue: "#2775d2",
+    pink: "#ef8eb0",
+    black: "#151a1e",
+  };
+  const lastShot = state.last_shot;
+
+  return (
+    <div className="snooker-game">
+      <div className="card snooker-table-card">
+        <div className="snooker-table-heading">
+          <div>
+            <h3>Snooker table</h3>
+            <p>{status}</p>
+          </div>
+          <span className="snooker-frame-tag">
+            Frame {state.current_frame} of {state.frames}
+          </span>
+        </div>
+        <svg
+          ref={tableRef}
+          className={`snooker-table${viewer.is_turn && !isFinished ? " snooker-table-active" : ""}`}
+          viewBox="0 0 1200 600"
+          role="img"
+          aria-label="Snooker table. Drag from the cue ball toward your aim, then release to shoot."
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={() => setDragging(false)}
+        >
+          <rect x="14" y="12" width="1172" height="576" rx="36" fill="#50321e" />
+          <rect x="48" y="32" width="1104" height="536" rx="26" fill="#153d2b" stroke="#9a6d3e" strokeWidth="13" />
+          <rect x="70" y="60" width="1060" height="480" fill="#166a43" />
+          <line x1="250" y1="60" x2="250" y2="540" stroke="#d9e8d322" strokeWidth="2" />
+          <path d="M250 215 A85 85 0 0 0 250 385" fill="none" stroke="#d9e8d355" strokeWidth="2" />
+          {pocketPositions.map(([x, y]) => (
+            <circle key={`${x}-${y}`} cx={x} cy={y} r="23" fill="#101315" stroke="#090b0c" strokeWidth="5" />
+          ))}
+          {aimPoint && viewer.is_turn && !state.ball_in_hand && (
+            <line
+              x1={cueX}
+              y1={cueY}
+              x2={aimPoint.x}
+              y2={aimPoint.y}
+              stroke="#fff9cf"
+              strokeWidth="2"
+              strokeDasharray="9 7"
+              pointerEvents="none"
+            />
+          )}
+          {state.balls.map((ball) => {
+            const isCue = ball.id === "cue";
+            const x = isCue ? cueX : ball.x;
+            const y = isCue ? cueY : ball.y;
+            return (
+              <g key={ball.id} pointerEvents="none">
+                <circle
+                  cx={x}
+                  cy={y}
+                  r={ball.radius}
+                  fill={ballColors[ball.color]}
+                  stroke={ball.color === "cue" ? "#d6d6d6" : "#101315"}
+                  strokeWidth="1.5"
+                />
+                <circle
+                  cx={x - 3.5}
+                  cy={y - 4}
+                  r="2.2"
+                  fill="#ffffff85"
+                />
+              </g>
+            );
+          })}
+        </svg>
+        <div className="snooker-table-instructions" aria-live="polite">
+          {state.ball_in_hand && !cuePlaced
+            ? "Click inside the D to place the cue ball, then drag to aim."
+            : viewer.is_turn
+              ? "Drag from the cue ball toward your target and release to shoot."
+              : "The table updates when your opponent takes a shot."}
+        </div>
+      </div>
+      <aside className="card snooker-controls">
+        <h3>Match</h3>
+        <div className="snooker-player-scores">
+          {state.players.map((player) => (
+            <div
+              className={player.user_id === state.turn_user_id && !isFinished ? "snooker-player-current" : ""}
+              key={player.user_id}
+            >
+              <span>
+                {players[player.user_id]}
+                {player.user_id === viewer.user_id ? " (you)" : ""}
+              </span>
+              <strong>{player.score}</strong>
+              <small>{player.frame_wins} frames won</small>
+            </div>
+          ))}
+        </div>
+        <p className="snooker-target">
+          {isFinished ? "Match complete" : `Ball on: ${targetName}`}
+          {state.reds_remaining > 0 && ` · ${state.reds_remaining} reds left`}
+          {state.break_score > 0 && ` · break ${state.break_score}`}
+        </p>
+        {viewer.is_turn && !isFinished && (
+          <label className="snooker-power-control">
+            Shot power <strong>{Math.round(power * 100)}%</strong>
+            <input
+              type="range"
+              min="0.05"
+              max="1"
+              step="0.05"
+              value={power}
+              onChange={(event) => setPower(Number(event.target.value))}
+              disabled={actionPending}
+            />
+          </label>
+        )}
+        {actionPending && <p className="snooker-pending">Simulating shot…</p>}
+        {lastShot && (
+          <div className={`snooker-last-shot${lastShot.foul ? " snooker-foul" : ""}`} role="status">
+            <strong>{lastShot.foul ? "Foul" : `${players[lastShot.player_id]} played`}</strong>
+            <span>
+              {lastShot.note
+                ? lastShot.note
+                : lastShot.foul
+                ? `${lastShot.foul_reasons.join(". ")}. ${lastShot.foul_points} points to opponent.`
+                : lastShot.potted.length
+                  ? `Potted ${lastShot.potted.join(", ")} · ${lastShot.points} point${lastShot.points === 1 ? "" : "s"}`
+                  : "No ball potted."}
+            </span>
+          </div>
+        )}
+        <p className="snooker-rules-note">
+          Pot reds and colours in turn; after the reds, clear the colours in order.
+          A foul awards points to your opponent.
+        </p>
+      </aside>
+    </div>
+  );
+}
+
 function SnookerScorecard({ game, onSubmitScore, actionPending }) {
   const { state, players, viewer } = game;
   const [breakPoints, setBreakPoints] = useState(0);
@@ -5640,7 +5878,7 @@ const GAME_DESCRIPTIONS = {
   golf: "Compete across a friendly nine-hole scorecard.",
   ludo: "Race your tokens home with fair server-rolled dice.",
   polo: "Track team goals across four chukkas.",
-  snooker: "Play best-of-three frames on the scorecard.",
+  snooker: "Aim, control power and pot balls in a best-of-three match.",
   whot: "Match suits, play action cards, and empty your hand.",
 };
 
@@ -6892,6 +7130,22 @@ function HomeApp() {
     }
   }
 
+  async function takeSnookerShot(shot) {
+    setGameActionPending(true);
+    setNotice("");
+    try {
+      setActiveGame(await api.submitSnookerShot(
+        session.token,
+        activeGame.room_id,
+        shot,
+      ));
+    } catch (err) {
+      setNotice(err.message);
+    } finally {
+      setGameActionPending(false);
+    }
+  }
+
   async function playWhotCard(cardId, chosenSuit) {
     setGameActionPending(true);
     setNotice("");
@@ -7869,11 +8123,19 @@ function HomeApp() {
             </div>
           </div>
           {activeGame.game_id === "snooker" ? (
-            <SnookerScorecard
-              game={activeGame}
-              onSubmitScore={submitSnookerFrameScore}
-              actionPending={gameActionPending}
-            />
+            activeGame.state.mode === "table" ? (
+              <SnookerTable
+                game={activeGame}
+                onTakeShot={takeSnookerShot}
+                actionPending={gameActionPending}
+              />
+            ) : (
+              <SnookerScorecard
+                game={activeGame}
+                onSubmitScore={submitSnookerFrameScore}
+                actionPending={gameActionPending}
+              />
+            )
           ) : activeGame.game_id === "polo" ? (
             <PoloScorecard
               game={activeGame}
@@ -8045,7 +8307,7 @@ function HomeApp() {
         direction; kings slide any distance diagonally, and captures are mandatory. Golf is a self-reported
         nine-hole scorecard match. Ludo uses
         server-rolled dice, exact finishing rolls, and safe squares. Polo uses a self-reported
-        four-chukka scorecard; Snooker uses self-reported frame scores. Whot uses a simple documented
+        four-chukka scorecard; Snooker uses simulated shots and scoring. Whot uses a simple documented
         baseline ruleset. Real-money play, deposits, and prizes are not available.
       </footer>
     </div>

@@ -217,6 +217,11 @@ export const submitSnookerFrameScore = (token, roomId, breakPoints) =>
     method: "POST",
     body: JSON.stringify({ break_points: breakPoints }),
   }, token);
+export const submitSnookerShot = (token, roomId, shot) =>
+  request(`/rooms/${roomId}/snooker/shots`, {
+    method: "POST",
+    body: JSON.stringify(shot),
+  }, token);
 export const getSoloDraughtsProgress = (token) =>
   request("/solo/draughts/progress", {}, token);
 export const completeSoloDraughtsLevel = (token, level) =>

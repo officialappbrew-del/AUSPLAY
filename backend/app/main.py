@@ -306,6 +306,13 @@ class SnookerFrameScoreSubmission(BaseModel):
     break_points: int = Field(ge=0, le=snooker.MAX_BREAK_POINTS)
 
 
+class SnookerShotSubmission(BaseModel):
+    angle: float = Field(ge=-3.141593, le=3.141593)
+    power: float = Field(ge=0.05, le=1)
+    cue_x: float | None = Field(default=None, ge=82.5, le=250)
+    cue_y: float | None = Field(default=None, ge=112.5, le=487.5)
+
+
 class SoloGameStart(BaseModel):
     level: int = Field(ge=1, le=solo_games.MAX_LEVEL)
     difficulty: Literal["easy", "medium", "hard"] = "medium"
@@ -398,9 +405,10 @@ RULEBOOK_DEFAULTS = {
     "snooker": {
         "title": "AusPlay Best-of-Three Snooker",
         "content": (
-            "Each player records their frame break points in turn. The higher score wins the "
-            "frame; a tied frame is not awarded. First to two frame wins takes the match. "
-            "Scores are self-reported for friendly practice."
+            "Drag from the cue ball toward your aim and release to shoot; use the power control "
+            "to adjust shot strength. Score by potting reds and colours in turn, then clearing "
+            "the colours in order. Fouls award points to the opponent. Matches are best of three "
+            "frames. Ball movement is simulated for friendly practice."
         ),
     },
     "whot": {
@@ -2116,7 +2124,7 @@ def _start_room_game(
             )
         )
     elif room.game_id == "snooker":
-        state = snooker.initial_state(player_ids)
+        state = snooker.initial_match_state(player_ids)
         game = models.SnookerGame(room_id=room.id, state=state)
         db.add(game)
         db.flush()
@@ -4161,6 +4169,8 @@ async def submit_snooker_frame_score(
     db: Session = Depends(get_db),
 ):
     game = _get_snooker_game(db, room_id, user.id)
+    if game.state.get("mode") == "table":
+        raise HTTPException(409, "Submit a shot on the Snooker table")
     try:
         new_state = snooker.submit_frame_score(game.state, user.id, body.break_points)
     except ValueError as exc:
@@ -4205,6 +4215,74 @@ async def submit_snooker_frame_score(
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(409, "The match changed; refresh and try your score again") from exc
+    db.refresh(game)
+    response = _snooker_game_response(game, user, db)
+    await room_updates.publish(room_id, game.version)
+    return response
+
+
+@app.post("/rooms/{room_id}/snooker/shots")
+async def submit_snooker_shot(
+    room_id: int,
+    body: SnookerShotSubmission,
+    user: models.User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    game = _get_snooker_game(db, room_id, user.id)
+    try:
+        new_state = snooker.take_shot(
+            game.state,
+            user.id,
+            body.angle,
+            body.power,
+            body.cue_x,
+            body.cue_y,
+        )
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+    _stamp_turn_started_at(game.state, new_state, game.created_at)
+    new_version = game.version + 1
+    updated = db.execute(
+        update(models.SnookerGame)
+        .where(
+            models.SnookerGame.id == game.id,
+            models.SnookerGame.version == game.version,
+        )
+        .values(
+            state=new_state,
+            status=new_state["status"],
+            version=new_version,
+            updated_at=models.now(),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if updated.rowcount != 1:
+        db.rollback()
+        raise HTTPException(409, "The match changed; refresh and try your shot again")
+
+    db.add(
+        models.SnookerGameEvent(
+            game_id=game.id,
+            sequence=new_version,
+            actor_user_id=user.id,
+            event_type="shot_taken",
+            payload={
+                "angle": body.angle,
+                "power": body.power,
+                "cue_x": body.cue_x,
+                "cue_y": body.cue_y,
+                "result": new_state["last_shot"],
+            },
+            state=new_state,
+        )
+    )
+    _settle_practice_match(db, room_id, new_state)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "The match changed; refresh and try your shot again") from exc
     db.refresh(game)
     response = _snooker_game_response(game, user, db)
     await room_updates.publish(room_id, game.version)

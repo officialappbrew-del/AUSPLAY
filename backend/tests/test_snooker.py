@@ -59,6 +59,43 @@ class SnookerEngineTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "between 0 and 155"):
                     snooker.submit_frame_score(self.state, 1, break_points)
 
+    def test_table_state_starts_with_full_rack_and_alternating_target(self):
+        state = snooker.initial_match_state([1, 2])
+        self.assertEqual(state["mode"], "table")
+        self.assertEqual(len(state["balls"]), 22)
+        self.assertEqual(sum(ball["color"] == "red" for ball in state["balls"]), 15)
+        self.assertEqual(state["ball_on"], "red")
+        self.assertEqual(state["turn_user_id"], 1)
+
+    def test_wrong_first_contact_awards_foul_points_and_changes_turn(self):
+        state = snooker.initial_match_state([1, 2])
+        result = snooker.take_shot(state, 1, 0, 0.1)
+        self.assertTrue(result["last_shot"]["foul"])
+        self.assertEqual(result["last_shot"]["first_contact"], "brown")
+        self.assertEqual(result["players"][1]["score"], 4)
+        self.assertEqual(result["turn_user_id"], 2)
+
+    def test_potted_red_scores_and_changes_target_to_a_colour(self):
+        state = snooker.initial_match_state([1, 2])
+        state["balls"] = [
+            {"id": "cue", "color": "cue", "x": 1000, "y": 80, "radius": snooker.BALL_RADIUS},
+            {"id": "red-1", "color": "red", "x": 1070, "y": 80, "radius": snooker.BALL_RADIUS},
+        ]
+        state["reds_remaining"] = 1
+        result = snooker.take_shot(state, 1, 0, 0.3)
+        self.assertFalse(result["last_shot"]["foul"])
+        self.assertEqual(result["players"][0]["score"], 1)
+        self.assertEqual(result["reds_remaining"], 0)
+        self.assertEqual(result["phase"], "colors")
+        self.assertEqual(result["ball_on"], "any_color")
+        self.assertFalse(any(ball["color"] == "red" for ball in result["balls"]))
+
+    def test_cue_ball_must_be_placed_inside_the_d(self):
+        state = snooker.initial_match_state([1, 2])
+        state["ball_in_hand"] = True
+        with self.assertRaisesRegex(ValueError, "inside the D"):
+            snooker.take_shot(state, 1, 0, 0.5, 400, 300)
+
 
 class SnookerRoomTests(unittest.TestCase):
     def setUp(self):
@@ -83,7 +120,7 @@ class SnookerRoomTests(unittest.TestCase):
         self.engine.dispose()
         self.temp_dir.cleanup()
 
-    def test_room_starts_for_two_players_and_persists_frame_score(self):
+    def test_room_starts_for_two_players_and_persists_shot(self):
         with self.session_factory() as db:
             player_a = db.get(models.User, self.player_ids[0])
             room = main.create_practice_room(
@@ -108,9 +145,9 @@ class SnookerRoomTests(unittest.TestCase):
             )
             game = main.get_practice_game(room["id"], player_a, db)
             response = asyncio.run(
-                main.submit_snooker_frame_score(
+                main.submit_snooker_shot(
                     room["id"],
-                    main.SnookerFrameScoreSubmission(break_points=63),
+                    main.SnookerShotSubmission(angle=0, power=0.1),
                     player_a,
                     db,
                 )
@@ -132,11 +169,12 @@ class SnookerRoomTests(unittest.TestCase):
         self.assertEqual(game["game_id"], "snooker")
         self.assertTrue(game["viewer"]["is_turn"])
         self.assertEqual(response["version"], 1)
-        self.assertEqual(response["state"]["players"][0]["scores"][0], 63)
+        self.assertEqual(response["state"]["mode"], "table")
+        self.assertTrue(response["state"]["last_shot"]["foul"])
         self.assertEqual(room_summary["game_status"], "active")
         self.assertEqual(
             [event.event_type for event in events],
-            ["game_started", "frame_score_submitted"],
+            ["game_started", "shot_taken"],
         )
         catalogue = {item["id"]: item for item in main.games()}
         self.assertEqual(catalogue["snooker"]["players"], "2")
