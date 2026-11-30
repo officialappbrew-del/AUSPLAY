@@ -2157,19 +2157,226 @@ function GameDisputePanel({ token, roomId, onNotice }) {
   );
 }
 
+const LUDO_TRACK_CELLS = [
+  [6, 0],
+  ...Array.from({ length: 5 }, (_, index) => [6, index + 1]),
+  ...Array.from({ length: 6 }, (_, index) => [5 - index, 6]),
+  [0, 7],
+  [0, 8],
+  ...Array.from({ length: 5 }, (_, index) => [index + 1, 8]),
+  ...Array.from({ length: 6 }, (_, index) => [6, index + 9]),
+  [7, 14],
+  [8, 14],
+  ...Array.from({ length: 5 }, (_, index) => [8, 13 - index]),
+  ...Array.from({ length: 6 }, (_, index) => [index + 9, 8]),
+  [14, 7],
+  [14, 6],
+  ...Array.from({ length: 5 }, (_, index) => [13 - index, 6]),
+  ...Array.from({ length: 6 }, (_, index) => [8, 5 - index]),
+  [7, 0],
+];
+
+const LUDO_HOME_CELLS = {
+  red: [[7, 1], [7, 2], [7, 3], [7, 4], [7, 5]],
+  green: [[1, 7], [2, 7], [3, 7], [4, 7], [5, 7]],
+  yellow: [[7, 13], [7, 12], [7, 11], [7, 10], [7, 9]],
+  blue: [[13, 7], [12, 7], [11, 7], [10, 7], [9, 7]],
+};
+
+const LUDO_HOME_GOALS = {
+  red: [7, 6],
+  green: [6, 7],
+  yellow: [7, 8],
+  blue: [8, 7],
+};
+
+const LUDO_BASE_TOKEN_SLOTS = {
+  red: [[1, 1], [1, 4], [4, 1], [4, 4]],
+  green: [[1, 10], [1, 13], [4, 10], [4, 13]],
+  yellow: [[10, 10], [10, 13], [13, 10], [13, 13]],
+  blue: [[10, 1], [10, 4], [13, 1], [13, 4]],
+};
+
+const LUDO_SAFE_SQUARES = new Set([0, 8, 13, 21, 26, 34, 39, 47]);
+const LUDO_DIE_PIPS = {
+  1: [4],
+  2: [0, 8],
+  3: [0, 4, 8],
+  4: [0, 2, 6, 8],
+  5: [0, 2, 4, 6, 8],
+  6: [0, 2, 3, 5, 6, 8],
+};
+
 function LudoBoard({ game, onRoll, onMove, actionPending }) {
   const { state, legal_moves: legalMoves, viewer, players } = game;
   const [fairnessStatus, setFairnessStatus] = useState("");
+  const [selectedDieIndex, setSelectedDieIndex] = useState(0);
   useEffect(() => setFairnessStatus(""), [game.room_id]);
+  const remainingDice = Array.isArray(state.remaining_dice)
+    ? state.remaining_dice
+    : state.die_value == null ? [] : [0];
+  const storedDice = Array.isArray(state.dice_values)
+    ? state.dice_values
+    : state.die_value == null ? [] : [state.die_value];
+  const previousDice = Array.isArray(state.last_roll)
+    ? state.last_roll
+    : Number.isInteger(state.last_roll) ? [state.last_roll] : [];
+  const displayDice = (storedDice.length ? storedDice : previousDice)
+    .concat([null, null])
+    .slice(0, 2);
+  const remainingDiceKey = remainingDice.join(",");
+  useEffect(() => {
+    if (remainingDice.length && !remainingDice.includes(selectedDieIndex)) {
+      setSelectedDieIndex(remainingDice[0]);
+    } else if (!remainingDice.length) {
+      setSelectedDieIndex(0);
+    }
+  }, [game.version, remainingDiceKey]);
   const currentPlayer = state.players.find((player) => player.user_id === state.turn_user_id);
-  const canRoll = viewer.is_turn && state.die_value == null && state.status === "active";
+  const canRoll = viewer.is_turn && remainingDice.length === 0 && state.status === "active";
+  const selectedDieMoves = legalMoves.filter(
+    (move) => (move.die_index ?? 0) === selectedDieIndex,
+  );
+  const currentPlayerName = currentPlayer ? players[currentPlayer.color] : "";
+  const skippedDice = state.skipped_dice?.length > 0;
   const resultMessage = state.last_result === "no_legal_move"
-    ? state.last_roll === 6
-      ? "No token can move. Roll again."
+    ? state.extra_roll_available
+      ? "No token can move. Double six: roll again."
       : "No legal move. Turn passed."
+    : state.last_result === "some_dice_unavailable"
+      ? "No legal move for one die. Use the other die."
     : state.last_result === "captured"
-      ? "Token captured and sent back to base."
-      : "";
+      ? skippedDice
+        ? "Token captured and sent back to base. The other die had no legal move."
+        : "Token captured and sent back to base."
+    : skippedDice
+      ? state.extra_roll_available
+        ? "One die had no legal move. Double six: roll again."
+        : "One die had no legal move and was skipped."
+      : state.extra_roll_available
+        ? "Double six! Roll both dice again."
+        : "";
+  const trackIndexByCell = new Map(
+    LUDO_TRACK_CELLS.map(([row, column], index) => [`${row}-${column}`, index]),
+  );
+  const homeColorByCell = new Map(
+    Object.entries(LUDO_HOME_CELLS).flatMap(([color, coordinates]) =>
+      coordinates.map(([row, column]) => [`${row}-${column}`, color])),
+  );
+  const goalColorByCell = new Map(
+    Object.entries(LUDO_HOME_GOALS).map(([color, [row, column]]) => [`${row}-${column}`, color]),
+  );
+  const baseSlotByCell = new Map(
+    Object.entries(LUDO_BASE_TOKEN_SLOTS).flatMap(([color, coordinates]) =>
+      coordinates.map(([row, column], tokenIndex) => [
+        `${row}-${column}`,
+        { color, tokenIndex },
+      ])),
+  );
+  const tokensByCell = new Map();
+  state.players.forEach((player) => {
+    player.tokens.forEach((progress, tokenIndex) => {
+      let coordinates;
+      if (progress === -1) {
+        coordinates = LUDO_BASE_TOKEN_SLOTS[player.color][tokenIndex];
+      } else if (progress === 57) {
+        coordinates = LUDO_HOME_GOALS[player.color];
+      } else if (progress >= 52) {
+        coordinates = LUDO_HOME_CELLS[player.color][progress - 52];
+      } else {
+        coordinates = LUDO_TRACK_CELLS[(player.start_index + progress) % LUDO_TRACK_CELLS.length];
+      }
+      const key = `${coordinates[0]}-${coordinates[1]}`;
+      const stack = tokensByCell.get(key) || [];
+      stack.push({ player, progress, tokenIndex });
+      tokensByCell.set(key, stack);
+    });
+  });
+  const boardCells = Array.from({ length: 15 * 15 }, (_, index) => {
+    const row = Math.floor(index / 15);
+    const column = index % 15;
+    const key = `${row}-${column}`;
+    const trackIndex = trackIndexByCell.get(key);
+    const baseColor = row < 6 && column < 6
+      ? "red"
+      : row < 6 && column > 8
+        ? "green"
+        : row > 8 && column > 8
+          ? "yellow"
+          : row > 8 && column < 6
+            ? "blue"
+            : "";
+    const baseSlot = baseSlotByCell.get(key);
+    const color = baseColor
+      || homeColorByCell.get(key)
+      || goalColorByCell.get(key)
+      || baseSlot?.color
+      || "";
+    const isCenter = row === 7 && column === 7;
+    const isSafe = trackIndex != null && LUDO_SAFE_SQUARES.has(trackIndex);
+    const startPlayer = trackIndex == null
+      ? null
+      : state.players.find((player) => player.start_index === trackIndex);
+    const classes = ["ludo-square"];
+    if (baseColor) classes.push("base", baseColor);
+    else if (homeColorByCell.has(key)) classes.push("home-lane", color);
+    else if (goalColorByCell.has(key)) classes.push("home-goal", color);
+    else if (trackIndex != null) classes.push("track");
+    else if (row >= 6 && row <= 8 && column >= 6 && column <= 8) classes.push("center");
+    if (baseSlot) classes.push("base-token-slot");
+    if (isSafe) classes.push("safe");
+    if (startPlayer) classes.push("start", startPlayer.color);
+    if (isCenter) classes.push("center-star");
+    const tokens = tokensByCell.get(key) || [];
+    return (
+      <div
+        className={classes.join(" ")}
+        key={key}
+        role="gridcell"
+        aria-label={`${color || "Track"} square${isSafe ? ", safe" : ""}`}
+      >
+        {baseSlot && <span className="ludo-base-pad" aria-hidden="true" />}
+        {isSafe && <span className="ludo-safe-star" aria-hidden="true">★</span>}
+        {startPlayer && (
+          <span className={`ludo-start-arrow ${startPlayer.color}`} aria-hidden="true">
+            {startPlayer.color === "red" ? "→"
+              : startPlayer.color === "green" ? "↓"
+                : startPlayer.color === "yellow" ? "←" : "↑"}
+          </span>
+        )}
+        {isCenter && <span className="ludo-center-mark" aria-hidden="true">★</span>}
+        {tokens.length > 0 && (
+          <span className={`ludo-token-stack${tokens.length > 1 ? " stacked" : ""}`}>
+            {tokens.map(({ player, progress, tokenIndex }) => {
+              const canMove = viewer.is_turn
+                && player.user_id === viewer.user_id
+                && selectedDieMoves.some((move) => move.token_index === tokenIndex);
+              const position = progress === -1
+                ? "in base"
+                : progress === 57
+                  ? "home"
+                  : progress >= 52
+                    ? `home lane ${progress - 51} of 6`
+                    : `track square ${(player.start_index + progress) % 52 + 1}`;
+              return (
+                <button
+                  type="button"
+                  className={`ludo-token-piece ${player.color}${canMove ? " movable" : ""}${progress === 57 ? " finished" : ""}`}
+                  key={`${player.user_id}-${tokenIndex}`}
+                  onClick={() => onMove(tokenIndex, selectedDieIndex)}
+                  disabled={!canMove || actionPending}
+                  aria-label={`${players[player.color]} ${player.color} token ${tokenIndex + 1}, ${position}`}
+                  title={`${player.color} token ${tokenIndex + 1}`}
+                >
+                  {tokenIndex + 1}
+                </button>
+              );
+            })}
+          </span>
+        )}
+      </div>
+    );
+  });
 
   async function verifyFairness() {
     setFairnessStatus("Verifying recorded rolls...");
@@ -2187,96 +2394,118 @@ function LudoBoard({ game, onRoll, onMove, actionPending }) {
 
   return (
     <div className="ludo-layout">
-      <div className="ludo-controls card">
-        <div className="dice-display" aria-live="polite">
-          {state.die_value ?? state.last_roll ?? "-"}
+      <div className="ludo-board-wrap">
+        <div className="ludo-board" role="grid" aria-label="Ludo board">
+          {boardCells}
         </div>
-        <ActionButton className="btn" onClick={onRoll} disabled={!canRoll || actionPending}>
-          {actionPending ? "Rolling..." : "Roll die"}
-        </ActionButton>
-        <p>
-          {state.status === "finished"
-            ? state.winner_user_id === viewer.user_id
-              ? "You won!"
-              : `${players[currentPlayer.color]} won the match.`
-            : viewer.is_turn
-              ? state.die_value == null
-                ? "Your turn. Roll the die."
-                : `You rolled ${state.die_value}. Choose a legal token.`
-              : `Waiting for ${players[currentPlayer.color]} (${currentPlayer.color}).`}
-        </p>
-        {resultMessage && <p className="ludo-result">{resultMessage}</p>}
-        {game.fairness?.available && (
-          <details className="fairness-info">
-            <summary>Roll fairness</summary>
-            <p>Server-seed commitment (SHA-256)</p>
-            <code>{game.fairness.server_seed_hash}</code>
-            {game.fairness.server_seed ? (
-              <>
-                <p>Revealed server seed</p>
-                <code>{game.fairness.server_seed}</code>
-                <ActionButton className="link" onClick={verifyFairness}>Verify recorded rolls</ActionButton>
-                <details className="fairness-rolls">
-                  <summary>Show roll proof data ({game.fairness.rolls.length})</summary>
-                  <ol>
-                    {game.fairness.rolls.map((roll) => (
-                      <li key={roll.nonce}>
-                        Roll {roll.nonce}: {roll.value} · client seed <code>{roll.client_seed}</code>
-                      </li>
-                    ))}
-                  </ol>
-                </details>
-                {fairnessStatus && <p role="status">{fairnessStatus}</p>}
-              </>
-            ) : game.solo ? null : (
-              <p>Seed reveal is available after the match is finished.</p>
-            )}
-          </details>
-        )}
       </div>
-      <div className="ludo-players">
-        {state.players.map((player) => (
-          <div className={`card ludo-player ${player.color}`} key={player.user_id}>
-            <div className="ludo-player-heading">
-              <h3>
+      <aside className="ludo-sidebar">
+        <div className="ludo-controls card">
+          <div className="ludo-turn-heading">
+            <div>
+              <span className="eyebrow">{state.status === "finished" ? "GAME OVER" : "CURRENT TURN"}</span>
+              <strong>{currentPlayerName || "Waiting for player"}</strong>
+            </div>
+            <div className="ludo-dice-row" aria-label="Dice rolled">
+              {displayDice.map((value, dieIndex) => {
+                const dieAvailable = remainingDice.includes(dieIndex);
+                const skipped = state.skipped_dice?.includes(dieIndex);
+                return (
+                  <button
+                    type="button"
+                    className={`ludo-die-choice${dieAvailable ? " available" : ""}${selectedDieIndex === dieIndex && dieAvailable ? " selected" : ""}${skipped ? " skipped" : ""}`}
+                    key={dieIndex}
+                    onClick={() => setSelectedDieIndex(dieIndex)}
+                    disabled={!dieAvailable || !viewer.is_turn || actionPending}
+                    aria-pressed={selectedDieIndex === dieIndex && dieAvailable}
+                    aria-label={
+                      value
+                        ? `Die ${dieIndex + 1} shows ${value}${skipped ? ", no legal move" : ""}`
+                        : `Die ${dieIndex + 1}, not rolled`
+                    }
+                    title={dieAvailable ? `Select die ${dieIndex + 1}` : `Die ${dieIndex + 1}`}
+                  >
+                    <span className="ludo-die-label">DIE {dieIndex + 1}</span>
+                    <span className={`ludo-die-face${value ? "" : " empty"}`} aria-hidden="true">
+                      {Array.from({ length: 9 }, (_, index) => (
+                        <span
+                          className={LUDO_DIE_PIPS[value]?.includes(index) ? "pip" : ""}
+                          key={index}
+                        />
+                      ))}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <ActionButton className="btn ludo-roll-button" onClick={onRoll} disabled={!canRoll || actionPending}>
+            {actionPending ? "Rolling..." : "Roll both dice"}
+          </ActionButton>
+          <p>
+            {state.status === "finished"
+              ? state.winner_user_id === viewer.user_id
+                ? "You won the game!"
+                : `${players[currentPlayer?.color]} won the game.`
+              : viewer.is_turn
+                ? remainingDice.length
+                  ? `Choose a die, then move one highlighted token by its value. ${remainingDice.length} ${remainingDice.length === 1 ? "move" : "moves"} left.`
+                  : "Roll both dice. A six brings a token out of base."
+                : `Waiting for ${currentPlayerName} to roll both dice.`}
+          </p>
+          {resultMessage && <p className="ludo-result">{resultMessage}</p>}
+          {game.fairness?.available && (
+            <details className="fairness-info">
+              <summary>Roll fairness</summary>
+              <p>Server-seed commitment (SHA-256)</p>
+              <code>{game.fairness.server_seed_hash}</code>
+              {game.fairness.server_seed ? (
+                <>
+                  <p>Revealed server seed</p>
+                  <code>{game.fairness.server_seed}</code>
+                  <ActionButton className="link" onClick={verifyFairness}>Verify recorded rolls</ActionButton>
+                  <details className="fairness-rolls">
+                    <summary>Show roll proof data ({game.fairness.rolls.length})</summary>
+                    <ol>
+                      {game.fairness.rolls.map((roll) => (
+                        <li key={roll.nonce}>
+                          Roll {roll.nonce}: {roll.value} · client seed <code>{roll.client_seed}</code>
+                        </li>
+                      ))}
+                    </ol>
+                  </details>
+                  {fairnessStatus && <p role="status">{fairnessStatus}</p>}
+                </>
+              ) : game.solo ? null : (
+                <p>Seed reveal is available after the match is finished.</p>
+              )}
+            </details>
+          )}
+        </div>
+        <div className="ludo-players card">
+          <h3>Players</h3>
+          {state.players.map((player) => {
+            const homeCount = player.tokens.filter((progress) => progress === 57).length;
+            const trackCount = player.tokens.filter((progress) => progress >= 0 && progress < 57).length;
+            return (
+              <div className={`ludo-player-row ${player.color}`} key={player.user_id}>
+                <span className={`ludo-player-dot ${player.color}`} aria-hidden="true" />
+                <div className="ludo-player-name">
+                  <strong>{players[player.color]}</strong>
+                  <span>{player.color}{player.user_id === viewer.user_id ? " · You" : ""}</span>
+                </div>
+                <span className="ludo-player-count">{trackCount} out · {homeCount} home</span>
                 <TurnIndicator
                   playerName={players[player.color]}
                   isTurn={player.user_id === state.turn_user_id}
                   gameActive={state.status === "active"}
                   turnStartedAt={game.turn_started_at}
                 />
-                <PlayerProfileLink username={players[player.color]} />
-              </h3>
-              <span>{player.color}{player.user_id === viewer.user_id ? " · You" : ""}</span>
-            </div>
-            <div className="ludo-tokens">
-              {player.tokens.map((progress, tokenIndex) => {
-                const canMove = viewer.is_turn && player.user_id === viewer.user_id &&
-                  legalMoves.some((move) => move.token_index === tokenIndex);
-                const position = progress === -1
-                  ? "Base"
-                  : progress === 57
-                    ? "Home"
-                    : progress >= 52
-                      ? `Home ${progress - 51}/6`
-                      : `Track ${progress + 1}/52`;
-                return (
-                  <ActionButton
-                    className={`ludo-token${canMove ? " movable" : ""}${progress === 57 ? " finished" : ""}`}
-                    key={tokenIndex}
-                    onClick={() => onMove(tokenIndex)}
-                    disabled={!canMove || actionPending}
-                    aria-label={`${player.color} token ${tokenIndex + 1}: ${position}`}
-                  >
-                    <span>{tokenIndex + 1}</span>
-                    <small>{position}</small>
-                  </ActionButton>
-                );
-              })}
-            </div>
-          </div>
-        ))}
-      </div>
+              </div>
+            );
+          })}
+        </div>
+      </aside>
     </div>
   );
 }
@@ -4978,7 +5207,11 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
             <LudoBoard
               game={game}
               onRoll={() => void submitAction({ action: "roll" })}
-              onMove={(tokenIndex) => void submitAction({ action: "token", token_index: tokenIndex })}
+              onMove={(tokenIndex, dieIndex) => void submitAction({
+                action: "token",
+                token_index: tokenIndex,
+                die_index: dieIndex,
+              })}
               actionPending={pending}
             />
           ) : gameId === "whot" ? (
@@ -6524,11 +6757,16 @@ function HomeApp() {
     }
   }
 
-  async function moveLudoToken(tokenIndex) {
+  async function moveLudoToken(tokenIndex, dieIndex) {
     setGameActionPending(true);
     setNotice("");
     try {
-      setActiveGame(await api.moveLudoToken(session.token, activeGame.room_id, tokenIndex));
+      setActiveGame(await api.moveLudoToken(
+        session.token,
+        activeGame.room_id,
+        tokenIndex,
+        dieIndex,
+      ));
     } catch (err) {
       setNotice(err.message);
     } finally {

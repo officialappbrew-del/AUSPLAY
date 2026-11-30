@@ -243,10 +243,10 @@ export const rollLudoDie = (token, roomId) =>
     method: "POST",
     body: JSON.stringify({ client_seed: createClientSeed() }),
   }, token);
-export const moveLudoToken = (token, roomId, tokenIndex) =>
+export const moveLudoToken = (token, roomId, tokenIndex, dieIndex) =>
   request(`/rooms/${roomId}/tokens/move`, {
     method: "POST",
-    body: JSON.stringify({ token_index: tokenIndex }),
+    body: JSON.stringify({ token_index: tokenIndex, die_index: dieIndex }),
   }, token);
 export const playWhotCard = (token, roomId, cardId, chosenSuit) =>
   request(`/rooms/${roomId}/cards/play`, {

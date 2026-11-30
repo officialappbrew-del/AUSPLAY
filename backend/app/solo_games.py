@@ -76,11 +76,24 @@ def apply_player_action(
 
     if game_id == "ludo":
         if action_type == "roll":
-            result = ludo.roll_die(state, user_id, randbelow(6) + 1)
-        elif action_type == "token" and type(action.get("token_index")) is int:
-            result = ludo.move_token(state, user_id, action["token_index"])
+            result = ludo.roll_dice(
+                state,
+                user_id,
+                [randbelow(6) + 1, randbelow(6) + 1],
+            )
+        elif (
+            action_type == "token"
+            and type(action.get("token_index")) is int
+            and type(action.get("die_index")) is int
+        ):
+            result = ludo.move_token(
+                state,
+                user_id,
+                action["token_index"],
+                action["die_index"],
+            )
         else:
-            raise ValueError("Roll the die or choose a legal token")
+            raise ValueError("Roll both dice or choose a token and die")
         return _play_ludo_computer_turns(result, computer_id, computer_level)
 
     if game_id == "whot":
@@ -157,32 +170,43 @@ def _play_ludo_computer_turns(
     for _ in range(COMPUTER_TURN_LIMIT):
         if state["status"] != "active" or state["turn_user_id"] != computer_id:
             return state
-        state = ludo.roll_die(state, computer_id, randbelow(6) + 1)
-        moves = ludo.legal_moves(state, computer_id)
-        if moves:
-            state = ludo.move_token(
+        if not ludo.pending_dice(state):
+            state = ludo.roll_dice(
                 state,
                 computer_id,
-                _choose_ludo_token(moves, level),
+                [randbelow(6) + 1, randbelow(6) + 1],
             )
+            if not ludo.pending_dice(state):
+                continue
+        moves = ludo.legal_moves(state, computer_id)
+        if not moves:
+            raise ValueError("The computer has no legal move for its remaining dice")
+        selected_move = _choose_ludo_move(moves, level)
+        state = ludo.move_token(
+            state,
+            computer_id,
+            selected_move["token_index"],
+            selected_move["die_index"],
+        )
     if state["status"] == "active" and state["turn_user_id"] == computer_id:
         raise ValueError("The computer took too many turns; submit your move again")
     return state
 
 
-def _choose_ludo_token(moves: list[dict[str, Any]], level: int) -> int:
+def _choose_ludo_move(moves: list[dict[str, Any]], level: int) -> dict[str, Any]:
     def score(move: dict[str, Any]) -> int:
         return (
             (1000 if move["to_progress"] == ludo.HOME_PROGRESS else 0)
             + len(move["captures"]) * 200
             + (80 if move["from_progress"] == ludo.BASE else 0)
-            + move["to_progress"]
+            + move["to_progress"] * 10
+            + move.get("die_value", 0)
         )
 
-    scored = [(score(move), move["token_index"]) for move in moves]
+    scored = [(score(move), move) for move in moves]
     best = max(value for value, _ in scored)
     tolerance = (MAX_LEVEL - level) * 2
-    candidates = [index for value, index in scored if value >= best - tolerance]
+    candidates = [move for value, move in scored if value >= best - tolerance]
     return choice(candidates)
 
 

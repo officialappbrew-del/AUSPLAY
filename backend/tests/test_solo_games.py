@@ -279,21 +279,35 @@ class SoloGamesTests(unittest.TestCase):
 
     def test_hard_ludo_computer_prefers_the_highest_scoring_move(self):
         moves = [
-            {"token_index": 0, "captures": [], "from_progress": 1, "to_progress": 0},
-            {"token_index": 1, "captures": [], "from_progress": 1, "to_progress": 100},
+            {
+                "token_index": 0,
+                "die_index": 0,
+                "die_value": 1,
+                "captures": [],
+                "from_progress": 10,
+                "to_progress": 11,
+            },
+            {
+                "token_index": 1,
+                "die_index": 1,
+                "die_value": 1,
+                "captures": [],
+                "from_progress": 10,
+                "to_progress": 20,
+            },
         ]
         with patch("app.solo_games.choice", side_effect=lambda options: options[0]):
-            easy_choice = solo_games._choose_ludo_token(
+            easy_choice = solo_games._choose_ludo_move(
                 moves,
                 solo_games._computer_level(1, "easy"),
             )
-            hard_choice = solo_games._choose_ludo_token(
+            hard_choice = solo_games._choose_ludo_move(
                 moves,
                 solo_games._computer_level(1, "hard"),
             )
 
-        self.assertEqual(easy_choice, 0)
-        self.assertEqual(hard_choice, 1)
+        self.assertEqual(easy_choice["token_index"], 0)
+        self.assertEqual(hard_choice["token_index"], 1)
 
     def test_chess_search_depth_tracks_selected_difficulty(self):
         state = solo_games.initial_state("chess", self.user_id)

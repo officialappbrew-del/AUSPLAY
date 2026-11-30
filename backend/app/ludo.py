@@ -11,6 +11,7 @@ COLOR_ORDERS = {
     3: ("red", "green", "yellow"),
     4: ("red", "green", "yellow", "blue"),
 }
+DOUBLE_SIX = [6, 6]
 
 
 def initial_state(player_ids: list[int]) -> dict[str, Any]:
@@ -29,89 +30,139 @@ def initial_state(player_ids: list[int]) -> dict[str, Any]:
     return {
         "players": players,
         "turn_user_id": player_ids[0],
+        "dice_values": None,
+        "remaining_dice": [],
+        "used_token_indices": [],
+        "skipped_dice": [],
         "die_value": None,
         "last_roll": None,
         "last_result": None,
+        "extra_roll_available": False,
         "status": "active",
         "winner_user_id": None,
     }
 
 
-def legal_moves(state: dict[str, Any], player_id: int) -> list[dict[str, Any]]:
-    if (
-        state["status"] != "active"
-        or state["turn_user_id"] != player_id
-        or state["die_value"] is None
-    ):
+def pending_dice(state: dict[str, Any]) -> list[int]:
+    return [die_index for die_index, _ in _available_dice(state)]
+
+
+def legal_moves(
+    state: dict[str, Any],
+    player_id: int,
+    die_index: int | None = None,
+) -> list[dict[str, Any]]:
+    if state["status"] != "active" or state["turn_user_id"] != player_id:
         return []
 
     player = _player(state, player_id)
     if player is None:
         return []
 
+    used_tokens = set(state.get("used_token_indices", []))
+    available_dice = _available_dice(state)
+    if die_index is not None:
+        available_dice = [
+            (index, value) for index, value in available_dice if index == die_index
+        ]
+
     moves = []
-    for token_index, progress in enumerate(player["tokens"]):
-        destination = _destination(progress, state["die_value"])
-        if destination is None:
-            continue
-        if _path_has_blockade(state, player, token_index, progress, destination):
-            continue
-        captures = _captures_at_destination(state, player, destination)
-        moves.append(
-            {
-                "token_index": token_index,
-                "from_progress": progress,
-                "to_progress": destination,
-                "captures": captures,
-            }
-        )
+    for current_die_index, die_value in available_dice:
+        for token_index, progress in enumerate(player["tokens"]):
+            if token_index in used_tokens:
+                continue
+            destination = _destination(progress, die_value)
+            if destination is None:
+                continue
+            if _path_has_blockade(state, player, token_index, progress, destination):
+                continue
+            captures = _captures_at_destination(state, player, destination)
+            moves.append(
+                {
+                    "token_index": token_index,
+                    "die_index": current_die_index,
+                    "die_value": die_value,
+                    "from_progress": progress,
+                    "to_progress": destination,
+                    "captures": captures,
+                }
+            )
     return moves
 
 
-def roll_die(
-    state: dict[str, Any], player_id: int, value: int
+def roll_dice(
+    state: dict[str, Any],
+    player_id: int,
+    values: list[int],
 ) -> dict[str, Any]:
     if state["status"] != "active":
         raise ValueError("The game has finished")
     if state["turn_user_id"] != player_id:
         raise ValueError("It is not your turn")
-    if state["die_value"] is not None:
-        raise ValueError("Move a token before rolling again")
-    if type(value) is not int or not 1 <= value <= 6:
-        raise ValueError("A die roll must be between 1 and 6")
+    if pending_dice(state):
+        raise ValueError("Use the remaining dice before rolling again")
+    if (
+        not isinstance(values, list)
+        or len(values) != 2
+        or any(type(value) is not int or not 1 <= value <= 6 for value in values)
+    ):
+        raise ValueError("Roll two dice with values between 1 and 6")
 
     result = deepcopy(state)
-    result["die_value"] = value
-    result["last_roll"] = value
+    result["dice_values"] = list(values)
+    result["remaining_dice"] = [0, 1]
+    result["used_token_indices"] = []
+    result["skipped_dice"] = []
+    result["die_value"] = None
+    result["last_roll"] = list(values)
     result["last_result"] = None
-    if not legal_moves(result, player_id):
-        result["die_value"] = None
+    result["extra_roll_available"] = False
+
+    for die_index in (0, 1):
+        if not legal_moves(result, player_id, die_index):
+            result["remaining_dice"].remove(die_index)
+            result["skipped_dice"].append(die_index)
+
+    if not result["remaining_dice"]:
         result["last_result"] = "no_legal_move"
-        if value != 6:
+        if values == DOUBLE_SIX:
+            result["extra_roll_available"] = True
+        else:
             _advance_turn(result, player_id)
+    elif result["skipped_dice"]:
+        result["last_result"] = "some_dice_unavailable"
     return result
 
 
 def move_token(
-    state: dict[str, Any], player_id: int, token_index: int
+    state: dict[str, Any],
+    player_id: int,
+    token_index: int,
+    die_index: int | None = None,
 ) -> dict[str, Any]:
+    available_dice = _available_dice(state)
+    if die_index is None and len(available_dice) == 1:
+        die_index = available_dice[0][0]
+    elif die_index is None and len(available_dice) > 1:
+        raise ValueError("Choose which die to use for this token")
     move = next(
         (
             candidate
-            for candidate in legal_moves(state, player_id)
+            for candidate in legal_moves(state, player_id, die_index)
             if candidate["token_index"] == token_index
         ),
         None,
     )
     if move is None:
-        raise ValueError("That token cannot move")
+        raise ValueError("That token cannot move with the selected die")
 
+    legacy_single_die = "dice_values" not in state
     result = deepcopy(state)
     player = _player(result, player_id)
     if player is None:
         raise ValueError("Player is not part of this game")
 
-    roll = result["die_value"]
+    roll = move["die_value"]
     player["tokens"][token_index] = move["to_progress"]
     captured_count = 0
     for capture in move["captures"]:
@@ -120,14 +171,63 @@ def move_token(
             victim["tokens"][capture["token_index"]] = BASE
             captured_count += 1
 
+    if legacy_single_die:
+        result["dice_values"] = [roll]
+        result["last_roll"] = [roll]
+        result["remaining_dice"] = []
+        result["skipped_dice"] = []
+    else:
+        result["remaining_dice"] = [
+            index for index in result["remaining_dice"] if index != die_index
+        ]
     result["die_value"] = None
-    result["last_result"] = "captured" if captured_count else "moved"
+    result["used_token_indices"] = [
+        *result.get("used_token_indices", []),
+        token_index,
+    ]
+    result["extra_roll_available"] = False
+
     if all(progress == HOME_PROGRESS for progress in player["tokens"]):
         result["status"] = "finished"
         result["winner_user_id"] = player_id
-    elif roll != 6:
-        _advance_turn(result, player_id)
+        result["remaining_dice"] = []
+        result["last_result"] = "won"
+        return result
+
+    for remaining_index in list(result["remaining_dice"]):
+        if not legal_moves(result, player_id, remaining_index):
+            result["remaining_dice"].remove(remaining_index)
+            result.setdefault("skipped_dice", []).append(remaining_index)
+
+    result["last_result"] = "captured" if captured_count else "moved"
+    if not result["remaining_dice"]:
+        extra_roll = result["dice_values"] == DOUBLE_SIX or (
+            legacy_single_die and roll == 6
+        )
+        if extra_roll:
+            result["extra_roll_available"] = True
+        else:
+            _advance_turn(result, player_id)
+    elif result.get("skipped_dice"):
+        result["last_result"] = "some_dice_unavailable"
     return result
+
+
+def _available_dice(state: dict[str, Any]) -> list[tuple[int, int]]:
+    values = state.get("dice_values")
+    remaining = state.get("remaining_dice")
+    if isinstance(values, list) and isinstance(remaining, list):
+        return [
+            (index, values[index])
+            for index in remaining
+            if type(index) is int
+            and 0 <= index < len(values)
+            and type(values[index]) is int
+        ]
+    legacy_value = state.get("die_value")
+    if type(legacy_value) is int:
+        return [(0, legacy_value)]
+    return []
 
 
 def _destination(progress: int, roll: int) -> int | None:
@@ -207,3 +307,6 @@ def _advance_turn(state: dict[str, Any], current_player_id: int) -> None:
     )
     next_index = (current_index + 1) % len(state["players"])
     state["turn_user_id"] = state["players"][next_index]["user_id"]
+    state["remaining_dice"] = []
+    state["used_token_indices"] = []
+    state["extra_roll_available"] = False

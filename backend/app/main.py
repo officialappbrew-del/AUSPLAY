@@ -315,6 +315,7 @@ class SoloGameAction(BaseModel):
     action: Literal["move", "roll", "token", "play_card", "draw", "score"]
     uci: str | None = Field(default=None, min_length=4, max_length=5)
     token_index: int | None = Field(default=None, ge=0, le=3)
+    die_index: int | None = Field(default=None, ge=0, le=1)
     card_id: str | None = Field(default=None, min_length=1, max_length=20)
     chosen_suit: str | None = None
     value: int | None = Field(default=None, ge=0, le=155)
@@ -322,6 +323,7 @@ class SoloGameAction(BaseModel):
 
 class LudoTokenMove(BaseModel):
     token_index: int
+    die_index: int | None = Field(default=None, ge=0, le=1)
 
 
 class LudoRoll(BaseModel):
@@ -379,9 +381,10 @@ RULEBOOK_DEFAULTS = {
     "ludo": {
         "title": "AusPlay Ludo",
         "content": (
-            "Roll a six to leave base and earn another roll. Safe squares prevent captures; "
-            "finish with an exact roll. Captures do not grant an extra turn, and there is no "
-            "three-sixes penalty."
+            "Roll two dice and use each die to move a different token in the same turn. "
+            "A six brings a token out of base; if a die has no legal move, it is skipped. "
+            "Only double six earns another roll. Safe squares prevent captures, and tokens "
+            "need an exact roll to finish."
         ),
     },
     "polo": {
@@ -4295,22 +4298,25 @@ async def roll_ludo_die(
 ):
     game = _get_ludo_game(db, room_id, user.id)
     fairness = game.state.get("_fairness")
+    nonces = [game.version * 2, game.version * 2 + 1]
     if fairness is None:
-        value = secrets.randbelow(6) + 1
-        payload = {"value": value}
+        values = [secrets.randbelow(6) + 1, secrets.randbelow(6) + 1]
+        payload = {"values": values}
     else:
-        nonce = game.version
         try:
-            value = fair_dice.roll_value(
-                fairness["server_seed"],
-                body.client_seed,
-                nonce,
-            )
+            values = [
+                fair_dice.roll_value(fairness["server_seed"], body.client_seed, nonce)
+                for nonce in nonces
+            ]
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        payload = {"value": value, "client_seed": body.client_seed, "nonce": nonce}
+        payload = {
+            "values": values,
+            "client_seed": body.client_seed,
+            "nonces": nonces,
+        }
     try:
-        new_state = ludo.roll_die(game.state, user.id, value)
+        new_state = ludo.roll_dice(game.state, user.id, values)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     response = _save_ludo_action(
@@ -4335,10 +4341,15 @@ async def move_ludo_token(
     game = _get_ludo_game(db, room_id, user.id)
     if game.status != "active":
         raise HTTPException(409, "The game has finished")
-    if game.state["turn_user_id"] != user.id or game.state["die_value"] is None:
-        raise HTTPException(409, "Roll the die on your turn before moving a token")
+    if game.state["turn_user_id"] != user.id or not ludo.pending_dice(game.state):
+        raise HTTPException(409, "Roll both dice on your turn before moving a token")
     try:
-        new_state = ludo.move_token(game.state, user.id, body.token_index)
+        new_state = ludo.move_token(
+            game.state,
+            user.id,
+            body.token_index,
+            body.die_index,
+        )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     response = _save_ludo_action(
@@ -4347,7 +4358,7 @@ async def move_ludo_token(
         user,
         new_state,
         "token_moved",
-        {"token_index": body.token_index},
+        {"token_index": body.token_index, "die_index": body.die_index},
     )
     await room_updates.publish(room_id, response["version"])
     return response
@@ -5785,6 +5796,28 @@ def _ludo_game_response(
         start_event.payload.get("server_seed_hash") if start_event else None
     )
     proof_available = private_fairness is not None and committed_hash is not None
+    verified_rolls = []
+    for event in roll_events:
+        payload = event.payload
+        if (
+            isinstance(payload.get("values"), list)
+            and isinstance(payload.get("nonces"), list)
+            and "client_seed" in payload
+        ):
+            verified_rolls.extend(
+                {
+                    "nonce": nonce,
+                    "client_seed": payload["client_seed"],
+                    "value": value,
+                }
+                for nonce, value in zip(payload["nonces"], payload["values"])
+            )
+        elif "nonce" in payload and "client_seed" in payload and "value" in payload:
+            verified_rolls.append({
+                "nonce": payload["nonce"],
+                "client_seed": payload["client_seed"],
+                "value": payload["value"],
+            })
     fairness_proof = {
         "available": proof_available,
         "algorithm": "HMAC-SHA256 with rejection sampling v1",
@@ -5794,15 +5827,7 @@ def _ludo_game_response(
             if proof_available and game.status == "finished"
             else None
         ),
-        "rolls": [
-            {
-                "nonce": event.payload["nonce"],
-                "client_seed": event.payload["client_seed"],
-                "value": event.payload["value"],
-            }
-            for event in roll_events
-            if "nonce" in event.payload and "client_seed" in event.payload
-        ],
+        "rolls": verified_rolls,
     }
     public_state = {key: value for key, value in state.items() if key != "_fairness"}
     return {
