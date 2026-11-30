@@ -147,6 +147,7 @@ class VirtualGameTests(unittest.TestCase):
             round_data = feed["active_round"]
             virtual_round = db.get(models.VirtualRound, round_data["id"])
             selected_outcome = virtual_round.outcome_key
+            selected_odds_milli = virtual_round.odds[selected_outcome]
 
             request = main.VirtualAccumulatorSubmission(
                 stake_kobo=stake_kobo,
@@ -159,8 +160,9 @@ class VirtualGameTests(unittest.TestCase):
                 ],
             )
             result = main.place_virtual_accumulator(request, player, db)
-            self.assertEqual(result["combined_odds_milli"], 3_000)
-            self.assertEqual(result["potential_payout_kobo"], 1_500)
+            self.assertEqual(result["combined_odds_milli"], selected_odds_milli)
+            expected_payout = stake_kobo * selected_odds_milli // 1000
+            self.assertEqual(result["potential_payout_kobo"], expected_payout)
             self.assertEqual(main._wallet_balance(db, self.predictor_id), 9_500)
             self.assertEqual(
                 main._wallet_balance(db, self.predictor_id, "locked"),
@@ -179,8 +181,8 @@ class VirtualGameTests(unittest.TestCase):
             final_locked = main._wallet_balance(db, self.predictor_id, "locked")
 
         self.assertEqual(accumulator["status"], "won")
-        self.assertEqual(accumulator["payout_kobo"], 1_500)
-        self.assertEqual(final_available, 11_000)
+        self.assertEqual(accumulator["payout_kobo"], expected_payout)
+        self.assertEqual(final_available, 10_000 - stake_kobo + expected_payout)
         self.assertEqual(final_locked, 0)
 
     def test_accumulator_multiplies_odds_across_selected_rounds(self):
@@ -193,6 +195,10 @@ class VirtualGameTests(unittest.TestCase):
                 for round_data in feed["active_rounds"]
                 if round_data["is_demo"]
             ][:2]
+            selected_odds = [
+                db.get(models.VirtualRound, round_data["id"]).odds["player_1"]
+                for round_data in generated_rounds
+            ]
             selections = [
                 main.VirtualAccumulatorSelectionSubmission(
                     round_id=round_data["id"],
@@ -211,10 +217,62 @@ class VirtualGameTests(unittest.TestCase):
             )
             final_locked = main._wallet_balance(db, self.predictor_id, "locked")
 
-        self.assertEqual(result["combined_odds_milli"], 9_000)
-        self.assertEqual(result["potential_payout_kobo"], 9_000)
+        expected_combined_odds = (
+            selected_odds[0] * selected_odds[1] + 500
+        ) // 1000
+        self.assertEqual(result["combined_odds_milli"], expected_combined_odds)
+        self.assertEqual(
+            result["potential_payout_kobo"],
+            1_000 * expected_combined_odds // 1000,
+        )
         self.assertEqual(result["available_kobo"], 4_000)
         self.assertEqual(final_locked, 1_000)
+
+    def test_existing_historical_round_odds_stay_within_requested_range(self):
+        with self.session_factory() as db:
+            self._seed_completed_chess(db, count=10)
+            feed = main.get_virtual_games(db.get(models.User, self.predictor_id), db)
+            chess_round = next(
+                round_data for round_data in feed["active_rounds"]
+                if round_data["game_id"] == "chess" and round_data["participant_count"] == 2
+            )
+            initial_odds = [
+                option["historical_odds_milli"] for option in chess_round["options"]
+            ]
+            self.assertTrue(all(
+                450 <= odd <= 2550 and odd % 10 == 0
+                for odd in initial_odds
+            ))
+            virtual_round = db.get(models.VirtualRound, chess_round["id"])
+            virtual_round.odds = {"player_1": 3000, "player_2": 4000, "draw": 5000}
+            db.commit()
+            refreshed_feed = main.get_virtual_games(db.get(models.User, self.predictor_id), db)
+
+        refreshed_chess_round = next(
+            round_data for round_data in refreshed_feed["active_rounds"]
+            if round_data["id"] == chess_round["id"]
+        )
+        odds = [option["historical_odds_milli"] for option in refreshed_chess_round["options"]]
+        self.assertTrue(all(450 <= odd <= 2550 for odd in odds))
+
+    def test_open_generated_round_odds_remain_stable_across_refresh(self):
+        with self.session_factory() as db:
+            player = db.get(models.User, self.predictor_id)
+            feed = main.get_virtual_games(player, db)
+            round_data = feed["active_round"]
+            virtual_round = db.get(models.VirtualRound, round_data["id"])
+            odds_before_refresh = dict(virtual_round.odds)
+            refreshed_feed = main.get_virtual_games(player, db)
+
+        refreshed_round = refreshed_feed["active_round"]
+        self.assertEqual(refreshed_round["id"], round_data["id"])
+        self.assertEqual(
+            {
+                option["key"]: option["historical_odds_milli"]
+                for option in refreshed_round["options"]
+            },
+            odds_before_refresh,
+        )
 
     def test_accumulator_rejects_insufficient_wallet_balance_without_wager(self):
         with self.session_factory() as db:
@@ -331,6 +389,13 @@ class VirtualGameTests(unittest.TestCase):
             [*expected_names[:2], "Draw / tie"],
         )
         self.assertFalse(chess_round["is_simulating"])
+        self.assertTrue(all(
+            main.MIN_VIRTUAL_ROUND_ODDS_MILLI
+            <= option["historical_odds_milli"]
+            <= main.MAX_VIRTUAL_ROUND_ODDS_MILLI
+            and option["historical_odds_milli"] % main.VIRTUAL_ROUND_ODDS_STEP_MILLI == 0
+            for option in chess_round["options"]
+        ))
         self.assertEqual(
             (
                 main._as_utc(chess_round["simulation_ends_at"])

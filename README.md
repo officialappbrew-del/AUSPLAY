@@ -63,9 +63,10 @@ wallet funds once. Combined odds multiply each selected outcome's decimal odds, 
 return is the stake multiplied by the combined odds. All selected outcomes must be correct for a
 return. Accumulators settle only after every selected round has settled.
 
-Where at least 10 completed matches exist for a game and player count, odds use completed-match
-frequency with a one-observation prior. Otherwise, rounds use generated outcomes with equal
-probability odds. Player labels are anonymous, and results are revealed after rounds close.
+Odds are randomly generated for every outcome in 0.01 increments from 0.45 to 2.55 and remain
+fixed for the life of each round. At least 10 completed matches are still required before a
+historical round is eligible for wallet predictions; otherwise, rounds use generated outcomes.
+Player labels are anonymous, and results are revealed after rounds close.
 Generated rounds are simulations, not externally verified match results. Odds are not guaranteed
 probabilities or financial advice, and the virtual feed must not be presented as a live external
 sportsbook feed.

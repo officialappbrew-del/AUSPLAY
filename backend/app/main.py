@@ -2744,22 +2744,39 @@ def _round_odds(records: list[dict], source: dict) -> tuple[dict[str, int], int]
         and record["participant_count"] == source["participant_count"]
         and record["source_game_id"] != source["source_game_id"]
     ]
-    counts = Counter(record["outcome_key"] for record in history)
-    odds = {}
-    numerator = (len(history) + len(outcomes)) * 1000
-    for outcome in outcomes:
-        divisor = counts[outcome] + 1
-        odds[outcome] = (numerator + divisor // 2) // divisor
+    odds = _random_virtual_round_odds(outcomes)
     return odds, len(history)
 
 
+def _random_virtual_round_odds(outcomes: list[str]) -> dict[str, int]:
+    odds_count = (
+        MAX_VIRTUAL_ROUND_ODDS_MILLI - MIN_VIRTUAL_ROUND_ODDS_MILLI
+    ) // VIRTUAL_ROUND_ODDS_STEP_MILLI + 1
+    return {
+        outcome: (
+            MIN_VIRTUAL_ROUND_ODDS_MILLI
+            + secrets.randbelow(odds_count) * VIRTUAL_ROUND_ODDS_STEP_MILLI
+        )
+        for outcome in outcomes
+    }
+
+
+def _bound_virtual_round_odds(odds: dict[str, int] | None) -> dict[str, int]:
+    return {
+        outcome: min(
+            max(odds_milli, MIN_VIRTUAL_ROUND_ODDS_MILLI),
+            MAX_VIRTUAL_ROUND_ODDS_MILLI,
+        )
+        for outcome, odds_milli in (odds or {}).items()
+    }
+
+
 def _generated_round_odds(participant_count: int) -> dict[str, int]:
-    odds_milli = (participant_count + 1) * 1000
     outcomes = [
         *[f"player_{index}" for index in range(1, participant_count + 1)],
         "draw",
     ]
-    return {outcome: odds_milli for outcome in outcomes}
+    return _random_virtual_round_odds(outcomes)
 
 
 def _settle_virtual_round(
@@ -3054,11 +3071,7 @@ def _open_or_rotate_virtual_round(
             + timedelta(seconds=VIRTUAL_SIMULATION_SECONDS)
         )
         if simulation_ends_at > _as_utc(models.now()):
-            if virtual_round.is_demo and not any(
-                odds_milli > 0
-                for odds_milli in (virtual_round.odds or {}).values()
-            ):
-                virtual_round.odds = _generated_round_odds(participant_count)
+            virtual_round.odds = _bound_virtual_round_odds(virtual_round.odds)
             return virtual_round
         _settle_virtual_round(db, virtual_round)
         if not virtual_round.is_demo and cache_key in open_source_ids_cache:
@@ -3202,6 +3215,9 @@ VIRTUAL_GAME_LABELS = {
 VIRTUAL_BETTING_SECONDS = 60
 VIRTUAL_SIMULATION_SECONDS = 15
 VIRTUAL_SET_COUNT = 15
+MIN_VIRTUAL_ROUND_ODDS_MILLI = 450
+MAX_VIRTUAL_ROUND_ODDS_MILLI = 2550
+VIRTUAL_ROUND_ODDS_STEP_MILLI = 10
 MAX_VIRTUAL_ACCUMULATOR_SELECTIONS = 150
 MAX_VIRTUAL_ACCUMULATOR_PAYOUT_KOBO = 2_000_000_000
 VIRTUAL_PLAYER_NAME_SETS = (
@@ -3777,6 +3793,7 @@ def place_virtual_accumulator(
         round_row = rounds_by_id[selection.round_id]
         if round_row.status != "open" or _as_utc(round_row.closes_at) <= now:
             raise HTTPException(409, "One or more selected rounds are no longer open")
+        round_row.odds = _bound_virtual_round_odds(round_row.odds)
         if selection.outcome_key not in round_row.odds:
             raise HTTPException(422, "One or more selected outcomes are unavailable")
         if not round_row.is_demo and round_row.sample_size < 9:
@@ -3786,9 +3803,6 @@ def place_virtual_accumulator(
             )
 
         odds_milli = round_row.odds.get(selection.outcome_key, 0)
-        if round_row.is_demo and odds_milli <= 0:
-            round_row.odds = _generated_round_odds(round_row.participant_count)
-            odds_milli = round_row.odds.get(selection.outcome_key, 0)
         if odds_milli <= 0:
             raise HTTPException(409, "Odds are unavailable for one or more selections")
         odds_values.append(odds_milli)
