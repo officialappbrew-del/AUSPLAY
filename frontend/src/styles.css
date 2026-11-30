@@ -549,8 +549,11 @@ textarea { width:100%; min-height:96px; resize:vertical; border-radius:8px; bord
 .fairness-info > summary { cursor:pointer; color:var(--accent); }
 .ludo-layout { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(250px,.65fr); gap:20px; align-items:start; }
 .ludo-board-area { min-width:0; }
-.ludo-board-toolbar { display:flex; justify-content:flex-end; width:min(100%,720px); margin:0 auto 6px; }
+.ludo-board-toolbar { display:flex; align-items:center; justify-content:space-between; gap:10px; width:min(100%,720px); margin:0 auto 6px; }
 .ludo-board-stage { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-areas:"red green" "board board" "blue yellow"; align-items:center; gap:8px; width:min(100%,720px); margin-inline:auto; transform-origin:center; transition:transform .24s ease; }
+@supports (height:100dvh) {
+  .ludo-board-stage { width:min(100%,720px,max(280px,calc(100dvh - 350px))); }
+}
 .ludo-board-stage.rotated { transform:rotate(180deg); }
 .ludo-player-position { min-width:0; }
 .ludo-player-position.red { grid-area:red; }
@@ -626,7 +629,7 @@ textarea { width:100%; min-height:96px; resize:vertical; border-radius:8px; bord
 .ludo-die-face > span { display:grid; place-items:center; }
 .ludo-die-face .pip::after { width:7px; height:7px; border-radius:50%; background:#263746; content:""; }
 .ludo-die-face.empty::after { grid-area:2/2; width:6px; height:6px; border-radius:50%; background:#c5b99f; content:""; }
-.ludo-roll-button { width:100%; min-height:46px; }
+.ludo-roll-button { width:auto; min-width:150px; min-height:44px; }
 .ludo-controls .practice-note { color:var(--success); font-size:14px; }
 .ludo-result { color:var(--accent); }
 .fairness-info { display:flex; flex-direction:column; gap:8px; overflow-wrap:anywhere; font-size:13px; }
