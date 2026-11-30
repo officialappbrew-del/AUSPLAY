@@ -3165,7 +3165,7 @@ function VirtualGamesWorkspace({ session, games, onLogin, isFocused, onCloseFocu
               aria-pressed={predictionView === "history"}
               onClick={() => setPredictionView("history")}
             >
-              Round status &amp; history
+              Prediction history
             </button>
           </div>
           {error && <p className="error prediction-feedback" role="alert">{error}</p>}
@@ -3329,85 +3329,75 @@ function VirtualGamesWorkspace({ session, games, onLogin, isFocused, onCloseFocu
               <div className="prediction-history-page-heading">
                 <div>
                   <p className="eyebrow">PREDICTION HISTORY</p>
-                  <h3>Round status &amp; results</h3>
-                </div>
-                <div className="prediction-board-timer" role="timer">
-                  <strong>
-                    {centralTimer
-                      ? centralTimer.isSimulating ? "Result reveal in" : "Next lock in"
-                      : "Waiting for next round"}
-                  </strong>
-                  {centralTimer && (
-                    <span>
-                      {String(Math.floor(centralTimerSeconds / 60)).padStart(2, "0")}
-                      :
-                      {String(centralTimerSeconds % 60).padStart(2, "0")}
-                    </span>
-                  )}
+                  <h3>Your predictions &amp; results</h3>
                 </div>
               </div>
               <div className="prediction-history-section">
-                <h4>Active round status</h4>
-                {rounds.length ? (
-                  <div className="prediction-history-list">
-                    {rounds.map((round) => (
-                      <article className="prediction-history-item" key={round.id}>
-                        <div>
-                          <strong>
-                            {gameNames[round.game_id] || round.game_id}
-                            {" · Set "}{round.slot_number}
-                          </strong>
-                        </div>
-                        <span>
-                          {clock >= new Date(round.closes_at).getTime()
-                            ? "Simulation"
-                            : "Open for picks"}
-                        </span>
-                      </article>
-                    ))}
-                  </div>
-                ) : <p>No rounds are currently open.</p>}
-              </div>
-              <div className="prediction-history-section">
-                <h4>Your recent predictions</h4>
+                <h4>Your prediction sets</h4>
                 {data?.recent_accumulators?.length > 0 ? (
                   <div className="prediction-history-list">
                     {data.recent_accumulators.map((accumulator) => (
-                      <article className="prediction-history-item" key={accumulator.id}>
-                        <div>
-                          <strong>
-                            {accumulator.status === "pending"
-                              ? "Awaiting results"
-                              : accumulator.status === "won" ? "Won" : "Not won"}
-                          </strong>
-                          <span>
-                            Stake {formatNaira(accumulator.stake_kobo)}
-                            {" · Odds "}
-                            {(accumulator.combined_odds_milli / 1000).toFixed(3)}
-                            {" · Potential return "}
-                            {formatNaira(accumulator.potential_payout_kobo)}
-                          </span>
-                          {accumulator.selections.map((selection, index) => (
-                            <span key={`${accumulator.id}-${selection.game_id}-${selection.slot_number}`}>
-                              {selection.game_name} · Set {selection.slot_number}: {selection.outcome}
-                              {selection.result ? ` · Result: ${selection.result}` : ""}
-                              {index < accumulator.selections.length - 1 ? " |" : ""}
+                      <details className="prediction-history-accumulator" key={accumulator.id}>
+                        <summary>
+                          <span className="prediction-history-accumulator-title">
+                            <strong>Prediction set · {new Date(accumulator.created_at).toLocaleString()}</strong>
+                            <span>
+                              {accumulator.selections.length} games
+                              {" · Stake "}{formatNaira(accumulator.stake_kobo)}
+                              {" · Odds "}{(accumulator.combined_odds_milli / 1000).toFixed(3)}
                             </span>
-                          ))}
-                        </div>
-                        <div className={`prediction-result ${accumulator.status}`}>
-                          <span>
-                            {accumulator.payout_kobo === null
-                              ? "Pending"
-                              : accumulator.payout_kobo > 0 ? "Return" : "Payout"}
                           </span>
-                          <strong>
-                            {accumulator.payout_kobo === null
-                              ? new Date(accumulator.created_at).toLocaleString()
-                              : formatNaira(accumulator.payout_kobo)}
-                          </strong>
+                          <span className={`prediction-result ${accumulator.status}`}>
+                            <strong>
+                              {accumulator.status === "pending"
+                                ? "Pending"
+                                : accumulator.status === "won" ? "Won" : "Lost"}
+                            </strong>
+                          </span>
+                        </summary>
+                        <div className="prediction-history-accumulator-details">
+                          <ul className="prediction-history-selections">
+                            {accumulator.selections.map((selection) => {
+                              const hasResult = selection.result !== null;
+                              const correct = hasResult && selection.outcome === selection.result;
+                              return (
+                                <li key={`${accumulator.id}-${selection.game_id}-${selection.slot_number}`}>
+                                  <span
+                                    className={`prediction-history-mark ${
+                                      hasResult ? correct ? "correct" : "failed" : "pending"
+                                    }`}
+                                    aria-label={
+                                      hasResult ? correct ? "Correct pick" : "Incorrect pick" : "Result pending"
+                                    }
+                                  >
+                                    {hasResult ? correct ? "✓" : "✕" : "·"}
+                                  </span>
+                                  <span className="prediction-history-selection-copy">
+                                    <strong>{selection.game_name} · Set {selection.slot_number}</strong>
+                                    <span>Your pick: {selection.outcome}</span>
+                                    <span>
+                                      {selection.result
+                                        ? `Result: ${selection.result}`
+                                        : "Result: Awaiting reveal"}
+                                    </span>
+                                  </span>
+                                  <strong className="prediction-history-selection-odds">
+                                    {(selection.odds_milli / 1000).toFixed(2)}
+                                  </strong>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                          <div className="prediction-history-accumulator-total">
+                            <span>
+                              {accumulator.payout_kobo === null
+                                ? `Potential return ${formatNaira(accumulator.potential_payout_kobo)}`
+                                : `Payout ${formatNaira(accumulator.payout_kobo)}`}
+                            </span>
+                            <span>{new Date(accumulator.created_at).toLocaleString()}</span>
+                          </div>
                         </div>
-                      </article>
+                      </details>
                     ))}
                   </div>
                 ) : <p>No predictions have been placed yet.</p>}
@@ -3427,6 +3417,16 @@ function VirtualGamesWorkspace({ session, games, onLogin, isFocused, onCloseFocu
                           {bet.result && <span>Result: {bet.result}</span>}
                         </div>
                         <div className={`prediction-result ${bet.status}`}>
+                          {bet.result && (
+                            <span
+                              className={`prediction-history-mark ${
+                                bet.outcome === bet.result ? "correct" : "failed"
+                              }`}
+                              aria-label={bet.outcome === bet.result ? "Correct pick" : "Incorrect pick"}
+                            >
+                              {bet.outcome === bet.result ? "✓" : "✕"}
+                            </span>
+                          )}
                           <span>
                             {bet.status === "pending"
                               ? "Awaiting reveal"

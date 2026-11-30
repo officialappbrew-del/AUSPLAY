@@ -176,6 +176,26 @@ section { padding-bottom:76px; scroll-margin-top:94px; }
 .prediction-history-item > div:first-child { display:grid; min-width:0; gap:3px; }
 .prediction-history-item strong { overflow-wrap:anywhere; font-size:14px; }
 .prediction-history-item span { color:var(--muted); font-size:12px; }
+.prediction-history-accumulator { overflow:hidden; border:1px solid var(--border); border-radius:10px; background:var(--surface); }
+.prediction-history-accumulator summary { display:flex; align-items:center; justify-content:space-between; gap:14px; padding:14px 16px; cursor:pointer; list-style:none; }
+.prediction-history-accumulator summary::-webkit-details-marker { display:none; }
+.prediction-history-accumulator summary::after { flex:0 0 auto; color:var(--accent); content:"+"; font-size:20px; font-weight:700; }
+.prediction-history-accumulator[open] summary::after { content:"−"; }
+.prediction-history-accumulator-title { display:grid; min-width:0; gap:4px; }
+.prediction-history-accumulator-title strong { font-size:14px; }
+.prediction-history-accumulator-title > span { color:var(--muted); font-size:12px; }
+.prediction-history-accumulator-details { display:grid; gap:10px; border-top:1px solid var(--border); padding:12px 16px; }
+.prediction-history-selections { display:grid; gap:8px; margin:0; padding:0; list-style:none; }
+.prediction-history-selections li { display:grid; grid-template-columns:24px minmax(0,1fr) auto; align-items:center; gap:10px; border-bottom:1px solid var(--border); padding:8px 0; }
+.prediction-history-selection-copy { display:grid; min-width:0; gap:3px; }
+.prediction-history-selection-copy strong { font-size:13px; }
+.prediction-history-selection-copy span { color:var(--muted); font-size:12px; }
+.prediction-history-selection-odds { color:var(--accent); font-size:13px; }
+.prediction-history-mark { display:inline-grid; width:22px; height:22px; place-items:center; border-radius:50%; font-size:15px; font-weight:800; line-height:1; }
+.prediction-history-mark.correct { background:#78cb9120; color:var(--success); }
+.prediction-history-mark.failed { background:#ff918720; color:var(--danger); }
+.prediction-history-mark.pending { background:var(--border); color:var(--muted); }
+.prediction-history-accumulator-total { display:flex; justify-content:space-between; gap:10px; color:var(--muted); font-size:12px; }
 .prediction-result { display:grid; flex:0 0 auto; gap:2px; text-align:right; }
 .prediction-result.won strong { color:var(--success); }
 .prediction-result.lost strong { color:var(--muted); }
@@ -773,6 +793,8 @@ footer { border-top:1px solid var(--border); padding:32px 0 48px; color:var(--mu
   .virtual-game-table th,.virtual-game-table td { padding:8px; }
   .prediction-result { text-align:left; }
   .prediction-history-item { gap:8px; }
+  .prediction-history-accumulator summary { align-items:flex-start; }
+  .prediction-history-accumulator-total { align-items:flex-start; flex-direction:column; }
   .dashboard-section { padding-bottom:36px; }
   .dashboard-panel { padding:16px; }
   .dashboard-heading { align-items:flex-start; }
