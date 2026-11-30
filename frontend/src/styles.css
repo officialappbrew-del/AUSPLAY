@@ -656,6 +656,7 @@ textarea { width:100%; min-height:96px; resize:vertical; border-radius:8px; bord
 .whot-card.circle,.whot-card.triangle,.whot-card.cross,.whot-card.square,.whot-card.star,.whot-card.whot-wild { --whot-card-color:#5a0f1b; background:#fff; }
 .whot-hand-color-circle .whot-card,.whot-hand-color-triangle .whot-card,.whot-hand-color-cross .whot-card,.whot-hand-color-square .whot-card,.whot-hand-color-star .whot-card,.whot-hand-color-wild .whot-card { --whot-card-color:#5a0f1b; background:#fff; }
 .whot-card-corner { position:absolute !important; z-index:2 !important; display:flex; align-items:center; gap:2px; color:var(--whot-card-color); font-size:15px; font-weight:800; line-height:1; }
+.whot-hand .whot-card-corner,.whot-hand .whot-card-corner b { color:var(--whot-card-color); }
 .whot-card-corner b { font-size:inherit; }
 .whot-card-corner .whot-suit-symbol { width:10px; height:10px; stroke-width:3; }
 .whot-card-corner-top { top:9px; left:10px; }
