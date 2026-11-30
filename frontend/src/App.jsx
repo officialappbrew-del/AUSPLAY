@@ -2426,6 +2426,19 @@ function LudoBoard({ game, onRoll, onMove, actionPending }) {
     <div className="ludo-layout">
       <div className="ludo-board-area">
         <div className="ludo-board-toolbar">
+          <div className="ludo-board-actions">
+            <RotateBoardButton
+              rotated={boardRotated}
+              onClick={() => setBoardRotated((rotated) => !rotated)}
+            />
+            <ActionButton
+              className="btn ludo-roll-button"
+              onClick={onRoll}
+              disabled={!canRoll || actionPending}
+            >
+              {actionPending ? "Rolling..." : "Roll both dice"}
+            </ActionButton>
+          </div>
           <div
             className="ludo-dice-row"
             role="group"
@@ -2461,19 +2474,6 @@ function LudoBoard({ game, onRoll, onMove, actionPending }) {
                 </button>
               );
             })}
-          </div>
-          <div className="ludo-board-actions">
-            <ActionButton
-              className="btn ludo-roll-button"
-              onClick={onRoll}
-              disabled={!canRoll || actionPending}
-            >
-              {actionPending ? "Rolling..." : "Roll both dice"}
-            </ActionButton>
-            <RotateBoardButton
-              rotated={boardRotated}
-              onClick={() => setBoardRotated((rotated) => !rotated)}
-            />
           </div>
         </div>
         <div className={`ludo-board-stage${boardRotated ? " rotated" : ""}`}>

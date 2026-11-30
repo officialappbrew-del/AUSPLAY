@@ -549,11 +549,12 @@ textarea { width:100%; min-height:96px; resize:vertical; border-radius:8px; bord
 .fairness-info > summary { cursor:pointer; color:var(--accent); }
 .ludo-layout { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(250px,.65fr); gap:20px; align-items:start; }
 .ludo-board-area { min-width:0; }
-.ludo-board-toolbar { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px; width:min(100%,720px); margin:0 auto 6px; }
-.ludo-board-actions { display:flex; align-items:center; gap:8px; }
+.ludo-board-toolbar { display:grid; grid-template-columns:minmax(0,1fr); grid-template-areas:"actions" "dice"; gap:4px; width:min(100%,720px); margin:0 auto 6px; }
+.ludo-board-actions { display:flex; grid-area:actions; align-items:center; justify-content:flex-end; gap:8px; }
+.ludo-board-toolbar .ludo-dice-row { grid-area:dice; justify-content:flex-end; }
 .ludo-board-stage { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-areas:"red green" "board board" "blue yellow"; align-items:center; gap:8px; width:min(100%,720px); margin-inline:auto; transform-origin:center; transition:transform .24s ease; }
 @supports (height:100dvh) {
-  .ludo-board-stage { width:min(100%,720px,max(280px,calc(100dvh - 400px))); }
+  .ludo-board-stage { width:min(100%,720px,max(280px,calc(100dvh - 440px))); }
 }
 .ludo-board-stage.rotated { transform:rotate(180deg); }
 .ludo-player-position { min-width:0; }
