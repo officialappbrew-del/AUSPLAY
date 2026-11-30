@@ -19,6 +19,7 @@ from fastapi import (
     Depends,
     FastAPI,
     HTTPException,
+    Query,
     Request,
     Response,
     WebSocket,
@@ -230,6 +231,16 @@ class AdminWalletTopUpRequest(BaseModel):
     amount_kobo: int = Field(ge=100, le=100_000_000)
     reference: str = Field(min_length=6, max_length=80)
     reason: str = Field(min_length=10, max_length=240)
+
+
+class AdminUserUpdate(BaseModel):
+    display_name: str = Field(min_length=2, max_length=40)
+    email: str | None = Field(default=None, max_length=254)
+    role: Literal["player", "host", "admin"]
+
+
+class AdminUserStatusUpdate(BaseModel):
+    is_active: bool
 
 
 class WalletWithdrawalRequest(BaseModel):
@@ -600,7 +611,7 @@ def current_user(
     uid = read_token(token) if isinstance(token, str) else None
     version = read_token_version(token) if isinstance(token, str) else None
     user = db.get(models.User, uid) if uid else None
-    if not user or version != user.auth_version:
+    if not user or not user.is_active or version != user.auth_version:
         raise HTTPException(401, "Not authenticated")
     return user
 
@@ -667,6 +678,8 @@ def login(body: Credentials, response: Response, db: Session = Depends(get_db)):
     user = db.scalar(select(models.User).where(models.User.username == body.username.lower()))
     if not user or not verify_password(body.password, user.password_hash):
         raise HTTPException(401, "Wrong username or password")
+    if not user.is_active:
+        raise HTTPException(403, "This account has been deactivated")
     token = make_token(user.id, user.auth_version)
     _set_auth_cookie(response, token)
     return {
@@ -1513,7 +1526,7 @@ async def room_game_updates(websocket: WebSocket, room_id: int) -> None:
     token_version = read_token_version(token) if isinstance(token, str) else None
     with SessionLocal() as db:
         user = db.get(models.User, user_id) if user_id else None
-        if user and token_version != user.auth_version:
+        if user and (not user.is_active or token_version != user.auth_version):
             user = None
         room = db.get(models.PracticeRoom, room_id)
         seat = (
@@ -1545,7 +1558,7 @@ async def room_game_updates(websocket: WebSocket, room_id: int) -> None:
         await websocket.close(code=4409)
         return
 
-    room_updates.connect(room_id, websocket)
+    room_updates.connect(room_id, websocket, user.id)
     try:
         await websocket.send_json({"type": "connected", "version": version})
         while True:
@@ -1922,7 +1935,7 @@ def practice_rooms(
     if viewer_id is not None:
         viewer = db.get(models.User, viewer_id)
         token_version = read_token_version(token) if isinstance(token, str) else None
-        if viewer is None or token_version != viewer.auth_version:
+        if viewer is None or not viewer.is_active or token_version != viewer.auth_version:
             viewer_id = None
     rows = db.execute(
         select(
@@ -4085,6 +4098,228 @@ def wallet(user: models.User = Depends(current_user), db: Session = Depends(get_
     }
 
 
+def _admin_user_payload(
+    db: Session,
+    target: models.User,
+    balances: dict[str, int] | None = None,
+) -> dict[str, Any]:
+    balances = balances or {
+        "available": _wallet_balance(db, target.id, "available"),
+        "locked": _wallet_balance(db, target.id, "locked"),
+    }
+    return {
+        "id": target.id,
+        "username": target.username,
+        "display_name": target.display_name or target.username,
+        "email": target.email,
+        "email_verified": target.email_verified_at is not None,
+        "role": target.role,
+        "is_active": target.is_active,
+        "created_at": target.created_at,
+        "available_kobo": balances.get("available", 0),
+        "locked_kobo": balances.get("locked", 0),
+    }
+
+
+def _require_another_active_admin(db: Session, target: models.User) -> None:
+    active_admins = db.scalar(
+        select(func.count(models.User.id)).where(
+            models.User.role == "admin",
+            models.User.is_active.is_(True),
+        )
+    ) or 0
+    if target.is_active and active_admins <= 1:
+        raise HTTPException(409, "At least one active administrator must remain")
+
+
+def _lock_active_admin_accounts(db: Session) -> None:
+    db.scalars(
+        select(models.User.id)
+        .where(
+            models.User.role == "admin",
+            models.User.is_active.is_(True),
+        )
+        .order_by(models.User.id)
+        .with_for_update()
+    ).all()
+
+
+@app.get("/admin/users")
+def admin_users(
+    search: str = Query(default="", max_length=100),
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    user: models.User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin(user)
+    criteria = []
+    search_term = search.strip().lower()
+    if search_term:
+        criteria.append(
+            or_(
+                func.lower(models.User.username).contains(
+                    search_term, autoescape=True
+                ),
+                func.lower(func.coalesce(models.User.display_name, "")).contains(
+                    search_term, autoescape=True
+                ),
+                func.lower(func.coalesce(models.User.email, "")).contains(
+                    search_term, autoescape=True
+                ),
+            )
+        )
+
+    total = db.scalar(
+        select(func.count(models.User.id)).where(*criteria)
+    ) or 0
+    targets = db.scalars(
+        select(models.User)
+        .where(*criteria)
+        .order_by(models.User.created_at.desc(), models.User.id.desc())
+        .limit(limit)
+        .offset(offset)
+    ).all()
+    balances: dict[int, dict[str, int]] = {
+        target.id: {"available": 0, "locked": 0}
+        for target in targets
+    }
+    if balances:
+        balance_rows = db.execute(
+            select(
+                models.LedgerEntry.user_id,
+                models.LedgerEntry.account,
+                func.coalesce(func.sum(models.LedgerEntry.amount), 0),
+            )
+            .where(
+                models.LedgerEntry.user_id.in_(balances),
+                models.LedgerEntry.account.in_(("available", "locked")),
+            )
+            .group_by(
+                models.LedgerEntry.user_id,
+                models.LedgerEntry.account,
+            )
+        ).all()
+        for user_id, account, amount in balance_rows:
+            balances[user_id][account] = int(amount)
+    return {
+        "users": [
+            _admin_user_payload(db, target, balances[target.id])
+            for target in targets
+        ],
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    }
+
+
+@app.patch("/admin/users/{user_id}")
+async def admin_update_user(
+    user_id: int,
+    body: AdminUserUpdate,
+    user: models.User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin(user)
+    _lock_active_admin_accounts(db)
+    target = db.scalar(
+        select(models.User).where(models.User.id == user_id).with_for_update()
+    )
+    if target is None:
+        raise HTTPException(404, "User account not found")
+
+    display_name = body.display_name.strip()
+    if len(display_name) < 2:
+        raise HTTPException(422, "Display name must contain at least two characters")
+    email_value = body.email.strip() if body.email else ""
+    normalized_email = _normalize_email(email_value) if email_value else None
+    if normalized_email and db.scalar(
+        select(models.User.id).where(
+            models.User.email == normalized_email,
+            models.User.id != target.id,
+        )
+    ):
+        raise HTTPException(409, "Email address already in use")
+
+    role_changed = target.role != body.role
+    if role_changed:
+        if target.id == user.id:
+            raise HTTPException(409, "You cannot change your own administrator role")
+        if body.role == "host":
+            raise HTTPException(409, "Host access must be approved through the Host application queue")
+        if target.role == "admin" and body.role != "admin":
+            _require_another_active_admin(db, target)
+
+    changed_fields = []
+    if target.display_name != display_name:
+        target.display_name = display_name
+        changed_fields.append("display_name")
+    if target.email != normalized_email:
+        target.email = normalized_email
+        target.email_verified_at = None
+        changed_fields.append("email")
+    if role_changed:
+        target.role = body.role
+        target.auth_version += 1
+        changed_fields.append("role")
+
+    if changed_fields:
+        db.add(
+            models.AdminUserAction(
+                admin_user_id=user.id,
+                target_user_id=target.id,
+                action="role_changed" if "role" in changed_fields else "profile_updated",
+                changed_fields=changed_fields,
+            )
+        )
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(409, "Email address already in use") from exc
+        if role_changed:
+            await room_updates.disconnect_user(target.id)
+    return _admin_user_payload(db, target)
+
+
+@app.patch("/admin/users/{user_id}/status")
+async def admin_update_user_status(
+    user_id: int,
+    body: AdminUserStatusUpdate,
+    user: models.User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin(user)
+    _lock_active_admin_accounts(db)
+    target = db.scalar(
+        select(models.User).where(models.User.id == user_id).with_for_update()
+    )
+    if target is None:
+        raise HTTPException(404, "User account not found")
+    if target.is_active == body.is_active:
+        return _admin_user_payload(db, target)
+    if not body.is_active:
+        if target.id == user.id:
+            raise HTTPException(409, "You cannot deactivate your own administrator account")
+        if target.role == "admin":
+            _require_another_active_admin(db, target)
+
+    target.is_active = body.is_active
+    target.auth_version += 1
+    db.add(
+        models.AdminUserAction(
+            admin_user_id=user.id,
+            target_user_id=target.id,
+            action="reactivated" if body.is_active else "deactivated",
+            changed_fields=["is_active"],
+        )
+    )
+    db.commit()
+    if not body.is_active:
+        await room_updates.disconnect_user(target.id)
+    return _admin_user_payload(db, target)
+
+
 @app.post("/admin/wallet/topups", status_code=201)
 def admin_wallet_topup(
     body: AdminWalletTopUpRequest,
@@ -4106,6 +4341,8 @@ def admin_wallet_topup(
     )
     if target is None:
         raise HTTPException(404, "Player account not found")
+    if not target.is_active:
+        raise HTTPException(409, "Cannot top up a deactivated account")
     topup = models.AdminWalletTopUp(
         user_id=target.id,
         admin_user_id=user.id,

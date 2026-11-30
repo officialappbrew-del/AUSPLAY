@@ -17,9 +17,13 @@ from app.security import make_token
 class FakeWebSocket:
     def __init__(self):
         self.messages = []
+        self.close_code = None
 
     async def send_json(self, message):
         self.messages.append(message)
+
+    async def close(self, code):
+        self.close_code = code
 
 
 class BrokenWebSocket:
@@ -83,6 +87,22 @@ class RoomUpdateManagerTests(unittest.TestCase):
         asyncio.run(manager.publish(7, 1))
 
         self.assertEqual(room_socket.messages, [])
+
+    def test_disconnect_user_closes_all_room_connections(self):
+        manager = RoomUpdateManager()
+        first_socket = FakeWebSocket()
+        second_socket = FakeWebSocket()
+        manager.connect(7, first_socket, user_id=42)
+        manager.connect(8, second_socket, user_id=42)
+
+        asyncio.run(manager.disconnect_user(42))
+        asyncio.run(manager.publish(7, 1))
+        asyncio.run(manager.publish(8, 1))
+
+        self.assertEqual(first_socket.close_code, 4403)
+        self.assertEqual(second_socket.close_code, 4403)
+        self.assertEqual(first_socket.messages, [])
+        self.assertEqual(second_socket.messages, [])
 
     def test_publish_removes_failed_connections(self):
         manager = RoomUpdateManager()
