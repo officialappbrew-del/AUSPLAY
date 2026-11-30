@@ -555,6 +555,12 @@ textarea { width:100%; min-height:96px; resize:vertical; border-radius:8px; bord
 .whot-card.square { --whot-card-color:#765600; --whot-card-light:#fff3c2; --whot-card-shade:#f0d477; }
 .whot-card.star { --whot-card-color:#5d3187; --whot-card-light:#f0e2ff; --whot-card-shade:#d0b1ed; }
 .whot-card.whot-wild { --whot-card-color:#b77a09; background:linear-gradient(145deg,#fff7d9,#efcf78); }
+.whot-hand-color-circle .whot-card { --whot-card-color:#a51f35; --whot-card-light:#ffe2e6; --whot-card-shade:#f6b6c0; background:linear-gradient(145deg,var(--whot-card-light),var(--whot-card-shade)); }
+.whot-hand-color-triangle .whot-card { --whot-card-color:#15598e; --whot-card-light:#dceeff; --whot-card-shade:#a9d2f3; background:linear-gradient(145deg,var(--whot-card-light),var(--whot-card-shade)); }
+.whot-hand-color-cross .whot-card { --whot-card-color:#116849; --whot-card-light:#d8f6e9; --whot-card-shade:#a4e1c4; background:linear-gradient(145deg,var(--whot-card-light),var(--whot-card-shade)); }
+.whot-hand-color-square .whot-card { --whot-card-color:#765600; --whot-card-light:#fff3c2; --whot-card-shade:#f0d477; background:linear-gradient(145deg,var(--whot-card-light),var(--whot-card-shade)); }
+.whot-hand-color-star .whot-card { --whot-card-color:#5d3187; --whot-card-light:#f0e2ff; --whot-card-shade:#d0b1ed; background:linear-gradient(145deg,var(--whot-card-light),var(--whot-card-shade)); }
+.whot-hand-color-wild .whot-card { --whot-card-color:#b77a09; --whot-card-light:#fff7d9; --whot-card-shade:#efcf78; background:linear-gradient(145deg,var(--whot-card-light),var(--whot-card-shade)); }
 .whot-card-corner { position:absolute !important; z-index:2 !important; display:flex; align-items:center; gap:2px; color:var(--whot-card-color); font-size:15px; font-weight:800; line-height:1; }
 .whot-card-corner b { font-size:inherit; }
 .whot-card-corner .whot-suit-symbol { width:10px; height:10px; stroke-width:3; }
@@ -563,15 +569,11 @@ textarea { width:100%; min-height:96px; resize:vertical; border-radius:8px; bord
 .whot-card-art { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; width:100%; min-height:0; }
 .whot-suit-symbol { display:block; flex:0 0 auto; width:52px; height:52px; fill:currentColor; stroke:currentColor; stroke-width:2.5; stroke-linecap:round; stroke-linejoin:round; }
 .whot-card-caption { display:block; width:100%; max-height:18px; overflow:hidden; color:var(--whot-card-color); font-family:inherit; font-size:8px !important; font-weight:800; line-height:1.05; letter-spacing:.035em; text-align:center; text-transform:uppercase; }
-.whot-wild-symbol { display:grid; grid-template-columns:repeat(3,19px); place-items:center; gap:0; transform:rotate(-8deg); }
-.whot-wild-symbol .whot-suit-symbol { width:20px; height:20px; stroke-width:2.5; }
 .whot-card.playable { outline:3px solid var(--accent); outline-offset:0; box-shadow:0 8px 16px #0005,0 0 0 3px #f8bb3d44; cursor:pointer; }
 .whot-card.playable:hover { transform:translateY(-5px) rotate(-1deg); }
 .whot-card:disabled { opacity:.9; }
 .whot-hand .whot-card { padding:24px 6px 28px; }
 .whot-hand .whot-card-art > .whot-suit-symbol { width:40px; height:40px; }
-.whot-hand .whot-wild-symbol { grid-template-columns:repeat(3,15px); }
-.whot-hand .whot-wild-symbol .whot-suit-symbol { width:16px; height:16px; }
 .whot-discard .whot-card { width:104px; height:152px; }
 .whot-hand .whot-card { width:76px; height:112px; }
 .whot-result { color:var(--accent); font-size:13px; line-height:1.3; }
@@ -793,8 +795,6 @@ footer { border-top:1px solid var(--border); padding:32px 0 48px; color:var(--mu
   .whot-hand .whot-card-corner .whot-suit-symbol { width:7px; height:7px; }
   .whot-hand .whot-card-art > .whot-suit-symbol { width:24px; height:24px; }
   .whot-hand .whot-card-caption { max-height:12px; font-size:6px !important; }
-  .whot-hand .whot-wild-symbol { grid-template-columns:repeat(3,10px); }
-  .whot-hand .whot-wild-symbol .whot-suit-symbol { width:10px; height:10px; }
   .whot-players { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:6px; }
   .whot-opponent { padding:8px; }
   .selected-game-options {

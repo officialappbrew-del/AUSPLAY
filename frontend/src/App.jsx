@@ -3801,14 +3801,6 @@ const WHOT_SUIT_NAMES = {
   star: "Star",
 };
 
-const WHOT_SUIT_COLORS = {
-  circle: "#d83a4e",
-  triangle: "#2671b8",
-  cross: "#17856d",
-  square: "#d3a51c",
-  star: "#8052b5",
-};
-
 const WHOT_ACTION_LABELS = {
   1: "Hold on",
   2: "Pick two",
@@ -3861,8 +3853,10 @@ function WhotSuitSymbol({ suit, style }) {
 
 function WhotCardFace({ number, suit }) {
   const caption = number === 20
-    ? "Whot!"
-    : WHOT_ACTION_LABELS[number] || WHOT_SUIT_NAMES[suit];
+    ? "Whot"
+    : number === 8
+      ? ""
+      : WHOT_ACTION_LABELS[number] || WHOT_SUIT_NAMES[suit];
   return (
     <>
       <span className="whot-card-corner whot-card-corner-top">
@@ -3870,20 +3864,8 @@ function WhotCardFace({ number, suit }) {
         {suit && <WhotSuitSymbol suit={suit} />}
       </span>
       <span className="whot-card-art">
-        {suit ? (
-          <WhotSuitSymbol suit={suit} />
-        ) : (
-          <span className="whot-wild-symbol" aria-hidden="true">
-            {Object.keys(WHOT_SUIT_NAMES).map((wildSuit) => (
-              <WhotSuitSymbol
-                key={wildSuit}
-                suit={wildSuit}
-                style={{ color: WHOT_SUIT_COLORS[wildSuit] }}
-              />
-            ))}
-          </span>
-        )}
-        <strong className="whot-card-caption">{caption || "Whot!"}</strong>
+        {suit && <WhotSuitSymbol suit={suit} />}
+        {caption && <strong className="whot-card-caption">{caption}</strong>}
       </span>
       <span className="whot-card-corner whot-card-corner-bottom">
         <b>{number}</b>
@@ -4007,7 +3989,10 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
                 </ActionButton>
               )}
             </div>
-            <div className="whot-hand" aria-label="Your hand">
+            <div
+              className={`whot-hand whot-hand-color-${state.discard_top.suit || "wild"}`}
+              aria-label="Your hand"
+            >
               {viewerHand
                 .slice(
                   visibleHandPage * WHOT_HAND_PAGE_SIZE,
