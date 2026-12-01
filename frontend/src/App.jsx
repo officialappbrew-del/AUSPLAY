@@ -4285,7 +4285,17 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
                     ? "Your turn"
                     : `Waiting: ${activePlayerName}`}
               </strong>
-              <span>{WHOT_SUIT_NAMES[state.current_suit]} · Deck {state.draw_pile_count}</span>
+              <span className="whot-status-meta">
+                <span
+                  className="whot-current-suit"
+                  role="img"
+                  aria-label={`Current suit: ${WHOT_SUIT_NAMES[state.current_suit]}`}
+                  title={WHOT_SUIT_NAMES[state.current_suit]}
+                >
+                  <WhotSuitSymbol suit={state.current_suit} />
+                </span>
+                <span>Deck {state.draw_pile_count}</span>
+              </span>
             </div>
             <div className="whot-discard">
               <span

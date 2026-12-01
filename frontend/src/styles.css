@@ -646,6 +646,9 @@ textarea { width:100%; min-height:96px; resize:vertical; border-radius:8px; bord
 .whot-table-header { display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:center; gap:12px; }
 .whot-status { display:flex; min-width:0; flex-direction:column; align-items:flex-start; gap:4px; overflow-wrap:anywhere; text-transform:capitalize; }
 .whot-status span,.whot-player span { color:var(--muted); font-size:12px; }
+.whot-status .whot-status-meta { display:flex; flex-direction:row; align-items:center; gap:7px; }
+.whot-current-suit { display:inline-flex; align-items:center; color:#5a0f1b !important; }
+.whot-status-meta .whot-suit-symbol { width:17px; height:17px; fill:currentColor; stroke:currentColor; }
 .whot-discard { display:flex; align-items:center; justify-content:center; gap:8px; color:var(--muted); }
 .whot-table-controls { display:flex; min-width:0; max-width:100%; flex-direction:column; align-items:flex-end; justify-self:end; align-self:center; gap:8px; }
 .whot-suit-choices { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; width:100%; margin-top:16px; }
