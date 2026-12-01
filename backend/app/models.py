@@ -73,20 +73,39 @@ class PracticeRoom(Base):
         Boolean, default=False, server_default="false"
     )
     stake_kobo: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    game_round: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    game_restart: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class PracticeRoomSeat(Base):
     __tablename__ = "practice_room_seats"
     __table_args__ = (
-        UniqueConstraint("room_id", "user_id"),
-        UniqueConstraint("room_id", "seat_number"),
+        Index(
+            "uq_practice_room_active_seat_number",
+            "room_id",
+            "seat_number",
+            unique=True,
+            postgresql_where=text("left_at IS NULL"),
+            sqlite_where=text("left_at IS NULL"),
+        ),
+        Index(
+            "uq_practice_room_active_user",
+            "room_id",
+            "user_id",
+            unique=True,
+            postgresql_where=text("left_at IS NULL"),
+            sqlite_where=text("left_at IS NULL"),
+        ),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
     room_id: Mapped[int] = mapped_column(ForeignKey("practice_rooms.id"), index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     seat_number: Mapped[int] = mapped_column(Integer)
     joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    left_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    left_round: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class PracticeRoomInvitation(Base):
@@ -201,8 +220,28 @@ class PracticeMatchSettlement(Base):
         ForeignKey("practice_rooms.id"), primary_key=True
     )
     total_pot_kobo: Mapped[int] = mapped_column(Integer)
-    commission_kobo: Mapped[int] = mapped_column(Integer, default=0)
-    status: Mapped[str] = mapped_column(String(16), default="settled")
+    commission_kobo: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0"
+    )
+    status: Mapped[str] = mapped_column(
+        String(16), default="settled", server_default="settled"
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class PracticeMatchRoundSettlement(Base):
+    __tablename__ = "practice_match_round_settlements"
+    __table_args__ = (UniqueConstraint("room_id", "round_number"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    room_id: Mapped[int] = mapped_column(ForeignKey("practice_rooms.id"), index=True)
+    round_number: Mapped[int] = mapped_column(Integer)
+    total_pot_kobo: Mapped[int] = mapped_column(Integer)
+    commission_kobo: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0"
+    )
+    status: Mapped[str] = mapped_column(
+        String(16), default="settled", server_default="settled"
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 

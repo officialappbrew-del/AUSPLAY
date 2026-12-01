@@ -1,4 +1,5 @@
 import asyncio
+from copy import deepcopy
 import hashlib
 import hmac
 import json
@@ -221,6 +222,10 @@ class PracticeRoomInvitationCreate(BaseModel):
     username: str = Field(min_length=3, max_length=32)
 
 
+class PracticeGameRestartRequest(BaseModel):
+    game_id: str | None = None
+
+
 class VirtualBetSubmission(BaseModel):
     outcome_key: str = Field(min_length=1, max_length=16)
     stake_kobo: int = Field(ge=0, le=50_000_000)
@@ -364,6 +369,15 @@ HISTORICAL_GAME_MODELS = {
     "golf": models.GolfGame,
     "polo": models.PoloGame,
     "snooker": models.SnookerGame,
+}
+PRACTICE_GAME_EVENT_MODELS = {
+    "draughts": models.PracticeGameEvent,
+    "ludo": models.LudoGameEvent,
+    "whot": models.WhotGameEvent,
+    "chess": models.ChessGameEvent,
+    "golf": models.GolfGameEvent,
+    "polo": models.PoloGameEvent,
+    "snooker": models.SnookerGameEvent,
 }
 RULEBOOK_DEFAULTS = {
     "chess": {
@@ -882,12 +896,13 @@ def _build_player_profile(user: models.User, db: Session) -> dict:
             game_model.updated_at.label("completed_at"),
         )
         .join(models.PracticeRoom, models.PracticeRoom.id == game_model.room_id)
-        .join(
-            models.PracticeRoomSeat,
-            models.PracticeRoomSeat.room_id == models.PracticeRoom.id,
-        )
         .where(
-            models.PracticeRoomSeat.user_id == user.id,
+            exists(
+                select(models.PracticeRoomSeat.id).where(
+                    models.PracticeRoomSeat.room_id == models.PracticeRoom.id,
+                    models.PracticeRoomSeat.user_id == user.id,
+                )
+            ),
             game_model.status == "finished",
         )
         for game_id, _, game_model in profile_games
@@ -1453,6 +1468,7 @@ def submit_moderation_report(
             select(models.PracticeRoomSeat.id).where(
                 models.PracticeRoomSeat.room_id == body.room_id,
                 models.PracticeRoomSeat.user_id == body.target_user_id,
+                models.PracticeRoomSeat.left_at.is_(None),
             )
         )
         if not is_room_player:
@@ -1567,6 +1583,7 @@ async def room_game_updates(websocket: WebSocket, room_id: int) -> None:
                 select(models.PracticeRoomSeat.id).where(
                     models.PracticeRoomSeat.room_id == room_id,
                     models.PracticeRoomSeat.user_id == user_id,
+                    models.PracticeRoomSeat.left_at.is_(None),
                 )
             )
             if user and room
@@ -1976,14 +1993,15 @@ def practice_rooms(
             models.PracticeRoom,
             models.User.username,
             func.count(models.PracticeRoomSeat.id),
-            func.coalesce(
-                models.DraughtsGame.status,
-                models.ChessGame.status,
-                models.GolfGame.status,
-                models.PoloGame.status,
-                models.SnookerGame.status,
-                models.LudoGame.status,
-                models.WhotGame.status,
+            case(
+                (models.PracticeRoom.game_id == "draughts", models.DraughtsGame.status),
+                (models.PracticeRoom.game_id == "chess", models.ChessGame.status),
+                (models.PracticeRoom.game_id == "golf", models.GolfGame.status),
+                (models.PracticeRoom.game_id == "polo", models.PoloGame.status),
+                (models.PracticeRoom.game_id == "snooker", models.SnookerGame.status),
+                (models.PracticeRoom.game_id == "ludo", models.LudoGame.status),
+                (models.PracticeRoom.game_id == "whot", models.WhotGame.status),
+                else_=None,
             ),
             func.max(
                 case(
@@ -1995,7 +2013,10 @@ def practice_rooms(
         .join(models.User, models.User.id == models.PracticeRoom.host_user_id)
         .outerjoin(
             models.PracticeRoomSeat,
-            models.PracticeRoomSeat.room_id == models.PracticeRoom.id,
+            and_(
+                models.PracticeRoomSeat.room_id == models.PracticeRoom.id,
+                models.PracticeRoomSeat.left_at.is_(None),
+            ),
         )
         .outerjoin(models.DraughtsGame, models.DraughtsGame.room_id == models.PracticeRoom.id)
         .outerjoin(models.ChessGame, models.ChessGame.room_id == models.PracticeRoom.id)
@@ -2005,6 +2026,9 @@ def practice_rooms(
         .outerjoin(models.LudoGame, models.LudoGame.room_id == models.PracticeRoom.id)
         .outerjoin(models.WhotGame, models.WhotGame.room_id == models.PracticeRoom.id)
         .where(
+            models.PracticeRoom.closed_at.is_(None),
+        )
+        .where(
             or_(
                 models.PracticeRoom.is_public.is_(True),
                 models.PracticeRoom.host_user_id == viewer_id,
@@ -2012,6 +2036,7 @@ def practice_rooms(
                 .where(
                     models.PracticeRoomSeat.room_id == models.PracticeRoom.id,
                     models.PracticeRoomSeat.user_id == viewer_id,
+                    models.PracticeRoomSeat.left_at.is_(None),
                 )
                 .correlate(models.PracticeRoom)
                 .exists(),
@@ -2050,6 +2075,51 @@ def practice_rooms(
     ]
 
 
+def _start_or_restart_room_game(
+    db: Session,
+    room: models.PracticeRoom,
+    game_model: type,
+    event_model: type,
+    state: dict,
+    payload: dict,
+    game_fields: dict | None = None,
+) -> None:
+    game = db.scalar(
+        select(game_model)
+        .where(game_model.room_id == room.id)
+        .with_for_update()
+    )
+    fields = game_fields or {}
+    timestamp = models.now()
+    if game is None:
+        game = game_model(room_id=room.id, state=state, **fields)
+        db.add(game)
+        db.flush()
+        sequence = 0
+        event_type = "game_started"
+    else:
+        game.state = state
+        game.status = state["status"]
+        game.version += 1
+        game.created_at = timestamp
+        game.updated_at = timestamp
+        for field, value in fields.items():
+            setattr(game, field, value)
+        sequence = game.version
+        event_type = "game_restarted"
+
+    db.add(
+        event_model(
+            game_id=game.id,
+            sequence=sequence,
+            actor_user_id=None,
+            event_type=event_type,
+            payload={**payload, "round_number": room.game_round},
+            state=state,
+        )
+    )
+
+
 def _start_room_game(
     db: Session,
     room: models.PracticeRoom,
@@ -2059,132 +2129,86 @@ def _start_room_game(
         seats = db.scalars(
             select(models.PracticeRoomSeat)
             .where(models.PracticeRoomSeat.room_id == room.id)
+            .where(models.PracticeRoomSeat.left_at.is_(None))
             .order_by(models.PracticeRoomSeat.seat_number)
         ).all()
     player_ids = [seat.user_id for seat in seats]
     if room.game_id == "draughts":
-        state = draughts.initial_state(player_ids[0], player_ids[1])
-        game = models.DraughtsGame(
-            room_id=room.id,
-            red_player_id=player_ids[0],
-            black_player_id=player_ids[1],
-            state=state,
-        )
-        db.add(game)
-        db.flush()
-        db.add(
-            models.PracticeGameEvent(
-                game_id=game.id,
-                sequence=0,
-                actor_user_id=None,
-                event_type="game_started",
-                payload={"game_id": "draughts"},
-                state=state,
-            )
+        _start_or_restart_room_game(
+            db,
+            room,
+            models.DraughtsGame,
+            models.PracticeGameEvent,
+            draughts.initial_state(player_ids[0], player_ids[1]),
+            {"game_id": "draughts"},
+            {"red_player_id": player_ids[0], "black_player_id": player_ids[1]},
         )
     elif room.game_id == "chess":
-        state = chess_game.initial_state(player_ids[0], player_ids[1])
-        game = models.ChessGame(
-            room_id=room.id,
-            white_player_id=player_ids[0],
-            black_player_id=player_ids[1],
-            state=state,
-        )
-        db.add(game)
-        db.flush()
-        db.add(
-            models.ChessGameEvent(
-                game_id=game.id,
-                sequence=0,
-                actor_user_id=None,
-                event_type="game_started",
-                payload={"game_id": "chess"},
-                state=state,
-            )
+        _start_or_restart_room_game(
+            db,
+            room,
+            models.ChessGame,
+            models.ChessGameEvent,
+            chess_game.initial_state(player_ids[0], player_ids[1]),
+            {"game_id": "chess"},
+            {"white_player_id": player_ids[0], "black_player_id": player_ids[1]},
         )
     elif room.game_id == "golf":
-        state = golf.initial_state(player_ids)
-        game = models.GolfGame(room_id=room.id, state=state)
-        db.add(game)
-        db.flush()
-        db.add(
-            models.GolfGameEvent(
-                game_id=game.id,
-                sequence=0,
-                actor_user_id=None,
-                event_type="game_started",
-                payload={"game_id": "golf", "players": player_ids},
-                state=state,
-            )
+        _start_or_restart_room_game(
+            db,
+            room,
+            models.GolfGame,
+            models.GolfGameEvent,
+            golf.initial_state(player_ids),
+            {"game_id": "golf", "players": player_ids},
         )
     elif room.game_id == "polo":
-        state = polo.initial_state(player_ids)
-        game = models.PoloGame(room_id=room.id, state=state)
-        db.add(game)
-        db.flush()
-        db.add(
-            models.PoloGameEvent(
-                game_id=game.id,
-                sequence=0,
-                actor_user_id=None,
-                event_type="game_started",
-                payload={"game_id": "polo", "teams": player_ids},
-                state=state,
-            )
+        _start_or_restart_room_game(
+            db,
+            room,
+            models.PoloGame,
+            models.PoloGameEvent,
+            polo.initial_state(player_ids),
+            {"game_id": "polo", "teams": player_ids},
         )
     elif room.game_id == "snooker":
-        state = snooker.initial_match_state(player_ids)
-        game = models.SnookerGame(room_id=room.id, state=state)
-        db.add(game)
-        db.flush()
-        db.add(
-            models.SnookerGameEvent(
-                game_id=game.id,
-                sequence=0,
-                actor_user_id=None,
-                event_type="game_started",
-                payload={"game_id": "snooker", "players": player_ids},
-                state=state,
-            )
+        _start_or_restart_room_game(
+            db,
+            room,
+            models.SnookerGame,
+            models.SnookerGameEvent,
+            snooker.initial_match_state(player_ids),
+            {"game_id": "snooker", "players": player_ids},
         )
     elif room.game_id == "ludo":
-        server_seed = fair_dice.new_server_seed()
         state = ludo.initial_state(player_ids)
+        server_seed = fair_dice.new_server_seed()
         state["_fairness"] = {
             "server_seed": server_seed,
             "server_seed_hash": fair_dice.server_seed_commitment(server_seed),
         }
-        game = models.LudoGame(room_id=room.id, state=state)
-        db.add(game)
-        db.flush()
-        db.add(
-            models.LudoGameEvent(
-                game_id=game.id,
-                sequence=0,
-                actor_user_id=None,
-                event_type="game_started",
-                payload={
-                    "game_id": "ludo",
-                    "server_seed_hash": state["_fairness"]["server_seed_hash"],
-                },
-                state=state,
-            )
+        _start_or_restart_room_game(
+            db,
+            room,
+            models.LudoGame,
+            models.LudoGameEvent,
+            state,
+            {
+                "game_id": "ludo",
+                "server_seed_hash": state["_fairness"]["server_seed_hash"],
+            },
+        )
+    elif room.game_id == "whot":
+        _start_or_restart_room_game(
+            db,
+            room,
+            models.WhotGame,
+            models.WhotGameEvent,
+            whot.initial_state(player_ids),
+            {"game_id": "whot"},
         )
     else:
-        state = whot.initial_state(player_ids)
-        game = models.WhotGame(room_id=room.id, state=state)
-        db.add(game)
-        db.flush()
-        db.add(
-            models.WhotGameEvent(
-                game_id=game.id,
-                sequence=0,
-                actor_user_id=None,
-                event_type="game_started",
-                payload={"game_id": "whot"},
-                state=state,
-            )
-        )
+        raise HTTPException(422, "This practice game cannot be restarted")
 
 
 def _wallet_balance(db: Session, user_id: int, account: str = "available") -> int:
@@ -2226,6 +2250,7 @@ def _escrow_practice_room_stakes(db: Session, room: models.PracticeRoom) -> None
     seats = db.scalars(
         select(models.PracticeRoomSeat)
         .where(models.PracticeRoomSeat.room_id == room.id)
+        .where(models.PracticeRoomSeat.left_at.is_(None))
         .order_by(models.PracticeRoomSeat.user_id)
         .with_for_update()
     ).all()
@@ -2252,7 +2277,7 @@ def _escrow_practice_room_stakes(db: Session, room: models.PracticeRoom) -> None
             room.stake_kobo,
             "available",
             "locked",
-            f"match:{room.id}:stake",
+            f"match:{room.id}:{room.game_round}:stake",
         )
 
 
@@ -2266,11 +2291,23 @@ def _settle_practice_match(
     room = db.get(models.PracticeRoom, room_id)
     if room is None or room.stake_kobo <= 0:
         return
-    if db.get(models.PracticeMatchSettlement, room_id) is not None:
+    settlement = db.scalar(
+        select(models.PracticeMatchRoundSettlement).where(
+            models.PracticeMatchRoundSettlement.room_id == room_id,
+            models.PracticeMatchRoundSettlement.round_number == room.game_round,
+        )
+    )
+    if settlement is not None:
         return
     seats = db.scalars(
         select(models.PracticeRoomSeat)
         .where(models.PracticeRoomSeat.room_id == room_id)
+        .where(
+            or_(
+                models.PracticeRoomSeat.left_at.is_(None),
+                models.PracticeRoomSeat.left_round == room.game_round,
+            )
+        )
         .order_by(models.PracticeRoomSeat.seat_number)
         .with_for_update()
     ).all()
@@ -2290,8 +2327,9 @@ def _settle_practice_match(
     else:
         payouts = {player_id: room.stake_kobo for player_id in player_ids}
 
-    settlement = models.PracticeMatchSettlement(
+    settlement = models.PracticeMatchRoundSettlement(
         room_id=room_id,
+        round_number=room.game_round,
         total_pot_kobo=pot,
         commission_kobo=commission,
         status="settled",
@@ -2303,7 +2341,7 @@ def _settle_practice_match(
                 user_id=player_id,
                 account="locked",
                 amount=-room.stake_kobo,
-                ref=f"match:{room_id}:settlement",
+                ref=f"match:{room_id}:{room.game_round}:settlement",
             )
         )
     for player_id, payout in payouts.items():
@@ -2312,7 +2350,67 @@ def _settle_practice_match(
                 user_id=player_id,
                 account="available",
                 amount=payout,
-                ref=f"match:{room_id}:payout",
+                ref=f"match:{room_id}:{room.game_round}:payout",
+            )
+        )
+
+
+def _refund_practice_match_stakes(
+    db: Session,
+    room: models.PracticeRoom,
+    seats: list[models.PracticeRoomSeat],
+) -> None:
+    if room.stake_kobo <= 0:
+        return
+    settlement = db.scalar(
+        select(models.PracticeMatchRoundSettlement).where(
+            models.PracticeMatchRoundSettlement.room_id == room.id,
+            models.PracticeMatchRoundSettlement.round_number == room.game_round,
+        )
+    )
+    if settlement is not None:
+        raise HTTPException(409, "This match stake has already been settled")
+
+    round_seats = db.scalars(
+        select(models.PracticeRoomSeat)
+        .where(
+            models.PracticeRoomSeat.room_id == room.id,
+            or_(
+                models.PracticeRoomSeat.left_at.is_(None),
+                models.PracticeRoomSeat.left_round == room.game_round,
+            ),
+        )
+        .order_by(models.PracticeRoomSeat.seat_number)
+        .with_for_update()
+    ).all()
+    if not round_seats:
+        round_seats = seats
+
+    total_pot = room.stake_kobo * len(round_seats)
+    db.add(
+        models.PracticeMatchRoundSettlement(
+            room_id=room.id,
+            round_number=room.game_round,
+            total_pot_kobo=total_pot,
+            commission_kobo=0,
+            status="refunded",
+        )
+    )
+    for seat in round_seats:
+        db.add(
+            models.LedgerEntry(
+                user_id=seat.user_id,
+                account="locked",
+                amount=-room.stake_kobo,
+                ref=f"match:{room.id}:{room.game_round}:refund",
+            )
+        )
+        db.add(
+            models.LedgerEntry(
+                user_id=seat.user_id,
+                account="available",
+                amount=room.stake_kobo,
+                ref=f"match:{room.id}:{room.game_round}:refund",
             )
         )
 
@@ -2402,6 +2500,89 @@ async def update_practice_room_stake(
     return {"room_id": room.id, "stake_kobo": room.stake_kobo}
 
 
+def _game_state_player_ids(state: dict) -> list[int]:
+    player_ids = set()
+
+    def collect(value: Any, key: str | None = None) -> None:
+        if isinstance(value, dict):
+            for child_key, child_value in value.items():
+                if child_key == "user_id" or child_key.endswith("_player_id"):
+                    if isinstance(child_value, int):
+                        player_ids.add(child_value)
+                elif child_key == "winner_user_ids" and isinstance(child_value, list):
+                    player_ids.update(
+                        item for item in child_value if isinstance(item, int)
+                    )
+                else:
+                    collect(child_value, child_key)
+        elif isinstance(value, list):
+            for item in value:
+                collect(item, key)
+
+    collect(state)
+    if isinstance(state.get("turn_user_id"), int):
+        player_ids.add(state["turn_user_id"])
+    return sorted(player_ids)
+
+
+def _replace_player_identity(value: Any, old_user_id: int, new_user_id: int) -> Any:
+    if isinstance(value, dict):
+        replaced = {}
+        for key, child in value.items():
+            if (
+                (key == "user_id" or key.endswith("_user_id") or key.endswith("_player_id"))
+                and child == old_user_id
+            ):
+                replaced[key] = new_user_id
+            elif key == "winner_user_ids" and isinstance(child, list):
+                replaced[key] = [
+                    new_user_id if item == old_user_id else item for item in child
+                ]
+            else:
+                replaced[key] = _replace_player_identity(
+                    child, old_user_id, new_user_id
+                )
+        return replaced
+    if isinstance(value, list):
+        return [
+            _replace_player_identity(item, old_user_id, new_user_id)
+            for item in value
+        ]
+    return value
+
+
+def _replace_room_game_player(
+    db: Session,
+    room: models.PracticeRoom,
+    game: Any,
+    old_user_id: int,
+    new_user_id: int,
+) -> None:
+    if old_user_id not in _game_state_player_ids(game.state):
+        raise HTTPException(409, "The departed player is no longer in this match")
+    game.state = _replace_player_identity(game.state, old_user_id, new_user_id)
+    for field in ("red_player_id", "black_player_id", "white_player_id"):
+        if getattr(game, field, None) == old_user_id:
+            setattr(game, field, new_user_id)
+    game.version += 1
+    game.updated_at = models.now()
+    event_model = PRACTICE_GAME_EVENT_MODELS[room.game_id]
+    db.add(
+        event_model(
+            game_id=game.id,
+            sequence=game.version,
+            actor_user_id=new_user_id,
+            event_type="player_replaced",
+            payload={
+                "departed_user_id": old_user_id,
+                "replacement_user_id": new_user_id,
+                "round_number": room.game_round,
+            },
+            state=game.state,
+        )
+    )
+
+
 def _join_room_for_user(
     room_id: int,
     user: models.User,
@@ -2415,11 +2596,14 @@ def _join_room_for_user(
     )
     if not room:
         raise HTTPException(404, "Practice room not found")
+    if room.closed_at is not None:
+        raise HTTPException(409, "This practice room is closed")
 
     if invitation is not None and (
         invitation.room_id != room.id
         or invitation.invited_user_id != user.id
         or invitation.status != "pending"
+        or invitation.invited_by_user_id != room.host_user_id
     ):
         raise HTTPException(404, "Room invitation not found")
 
@@ -2431,6 +2615,11 @@ def _join_room_for_user(
         )
     )
     if (
+        pending_invitation is not None
+        and pending_invitation.invited_by_user_id != room.host_user_id
+    ):
+        raise HTTPException(409, "The room owner changed; request a new invitation")
+    if (
         room.host_user_id != user.id
         and not room.is_public
         and pending_invitation is None
@@ -2441,6 +2630,7 @@ def _join_room_for_user(
         select(models.PracticeRoomSeat).where(
             models.PracticeRoomSeat.room_id == room.id,
             models.PracticeRoomSeat.user_id == user.id,
+            models.PracticeRoomSeat.left_at.is_(None),
         )
     )
     if existing_seat:
@@ -2450,31 +2640,104 @@ def _join_room_for_user(
     game_status = db.scalar(
         select(game_model.status).where(game_model.room_id == room.id)
     )
-    if game_status is not None:
-        raise HTTPException(409, "This practice game has already started")
+    if game_status == "active" and (
+        room.stake_kobo > 0 or pending_invitation is None
+    ):
+        raise HTTPException(
+            409,
+            "An active game can only accept an owner-invited replacement in a free room",
+        )
+    if game_status == "finished" and pending_invitation is None:
+        raise HTTPException(409, "The room owner must invite you to join the next match")
+    if game_status not in (None, "active", "finished"):
+        raise HTTPException(409, "This practice game cannot accept players")
 
     player_count = db.scalar(
         select(func.count(models.PracticeRoomSeat.id)).where(
-            models.PracticeRoomSeat.room_id == room.id
+            models.PracticeRoomSeat.room_id == room.id,
+            models.PracticeRoomSeat.left_at.is_(None),
         )
     )
-    if player_count >= room.max_players:
+    if game_status != "active" and player_count >= room.max_players:
         raise HTTPException(409, "This practice room is full")
+
+    replacement_seat = None
+    if game_status == "active":
+        game = db.scalar(
+            select(game_model)
+            .where(game_model.room_id == room.id)
+            .with_for_update()
+        )
+        active_player_ids = set(_game_state_player_ids(game.state))
+        active_seat_ids = set(
+            db.scalars(
+                select(models.PracticeRoomSeat.user_id).where(
+                    models.PracticeRoomSeat.room_id == room.id,
+                    models.PracticeRoomSeat.left_at.is_(None),
+                )
+            ).all()
+        )
+        vacant_player_ids = active_player_ids - active_seat_ids
+        if not vacant_player_ids:
+            raise HTTPException(409, "A player must leave before a replacement can join")
+        replacement_seat = db.scalar(
+            select(models.PracticeRoomSeat)
+            .where(
+                models.PracticeRoomSeat.room_id == room.id,
+                models.PracticeRoomSeat.user_id.in_(vacant_player_ids),
+                models.PracticeRoomSeat.left_at.is_not(None),
+            )
+            .order_by(models.PracticeRoomSeat.seat_number)
+            .with_for_update()
+        )
+        if replacement_seat is None:
+            raise HTTPException(409, "The vacant player seat could not be found")
+        _replace_room_game_player(
+            db,
+            room,
+            game,
+            replacement_seat.user_id,
+            user.id,
+        )
 
     if pending_invitation is not None:
         pending_invitation.status = "accepted"
         pending_invitation.responded_at = models.now()
-    db.add(
-        models.PracticeRoomSeat(
-            room_id=room.id,
-            user_id=user.id,
-            seat_number=player_count + 1,
+    if replacement_seat is not None:
+        db.add(
+            models.PracticeRoomSeat(
+                room_id=room.id,
+                user_id=user.id,
+                seat_number=replacement_seat.seat_number,
+            )
         )
-    )
+    else:
+        open_numbers = set(
+            db.scalars(
+                select(models.PracticeRoomSeat.seat_number).where(
+                    models.PracticeRoomSeat.room_id == room.id,
+                    models.PracticeRoomSeat.left_at.is_(None),
+                )
+            ).all()
+        )
+        seat_number = next(
+            number
+            for number in range(1, room.max_players + 1)
+            if number not in open_numbers
+        )
+        db.add(
+            models.PracticeRoomSeat(
+                room_id=room.id,
+                user_id=user.id,
+                seat_number=seat_number,
+            )
+        )
     db.flush()
-    player_total = player_count + 1
-    game_should_start = player_total >= 2
-    if game_should_start:
+    player_total = player_count if replacement_seat is not None else player_count + 1
+    game_should_start = game_status == "active" or (
+        game_status is None and player_total >= 2
+    )
+    if game_status is None and game_should_start:
         try:
             _escrow_practice_room_stakes(db, room)
             _start_room_game(db, room)
@@ -2496,9 +2759,10 @@ def _join_room_for_user(
         raise HTTPException(409, "Room changed while joining; refresh and try again") from exc
     return {
         "room_id": room.id,
-        "players": player_count + 1,
+        "players": player_total,
         "max_players": room.max_players,
         "game_started": game_should_start,
+        "replacement": replacement_seat is not None,
     }
 
 
@@ -2513,6 +2777,207 @@ async def join_practice_room(
     return result
 
 
+def _remove_departing_multiplayer_player(
+    game_id: str,
+    state: dict,
+    user_id: int,
+) -> dict:
+    next_state = deepcopy(state)
+    if game_id == "whot":
+        departed = next(
+            (player for player in next_state["players"] if player["user_id"] == user_id),
+            None,
+        )
+        if departed is None:
+            raise HTTPException(409, "The departing player is not in this match")
+        next_state["draw_pile"].extend(departed["hand"])
+        next_state["players"].remove(departed)
+        if next_state["turn_user_id"] == user_id:
+            next_state["turn_user_id"] = next_state["players"][0]["user_id"]
+    elif game_id == "ludo":
+        players = next_state["players"]
+        departed_index = next(
+            (index for index, player in enumerate(players) if player["user_id"] == user_id),
+            None,
+        )
+        if departed_index is None:
+            raise HTTPException(409, "The departing player is not in this match")
+        players.pop(departed_index)
+        if next_state["turn_user_id"] == user_id:
+            next_state["turn_user_id"] = players[departed_index % len(players)]["user_id"]
+    elif game_id == "golf":
+        players = next_state["players"]
+        departed_index = next(
+            (index for index, player in enumerate(players) if player["user_id"] == user_id),
+            None,
+        )
+        if departed_index is None:
+            raise HTTPException(409, "The departing player is not in this match")
+        players.pop(departed_index)
+        turn_index = next_state["turn_index"]
+        if departed_index < turn_index:
+            turn_index -= 1
+        elif departed_index == turn_index:
+            turn_index = min(turn_index, len(players) - 1)
+        next_state["turn_index"] = turn_index
+        next_state["turn_user_id"] = players[turn_index]["user_id"]
+        hole_index = next_state["current_hole"] - 1
+        if all(player["scores"][hole_index] is not None for player in players):
+            if next_state["current_hole"] == len(next_state["pars"]):
+                totals = [
+                    sum(score for score in player["scores"] if score is not None)
+                    for player in players
+                ]
+                best_score = min(totals)
+                next_state["winner_user_ids"] = [
+                    player["user_id"]
+                    for player, total in zip(players, totals)
+                    if total == best_score
+                ]
+                next_state["status"] = "finished"
+                next_state["turn_user_id"] = None
+            else:
+                next_state["current_hole"] += 1
+                next_state["turn_index"] = 0
+                next_state["turn_user_id"] = players[0]["user_id"]
+    else:
+        raise HTTPException(409, "This game does not support a multiplayer departure")
+    return next_state
+
+
+@app.post("/rooms/{room_id}/leave")
+async def leave_practice_room(
+    room_id: int,
+    user: models.User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    room = db.scalar(
+        select(models.PracticeRoom)
+        .where(models.PracticeRoom.id == room_id)
+        .with_for_update()
+    )
+    if room is None or room.closed_at is not None:
+        raise HTTPException(404, "Practice room not found")
+    seat = db.scalar(
+        select(models.PracticeRoomSeat)
+        .where(
+            models.PracticeRoomSeat.room_id == room_id,
+            models.PracticeRoomSeat.user_id == user.id,
+            models.PracticeRoomSeat.left_at.is_(None),
+        )
+        .with_for_update()
+    )
+    if seat is None:
+        raise HTTPException(403, "You are not an active player in this room")
+
+    active_seats = db.scalars(
+        select(models.PracticeRoomSeat)
+        .where(
+            models.PracticeRoomSeat.room_id == room_id,
+            models.PracticeRoomSeat.left_at.is_(None),
+        )
+        .order_by(models.PracticeRoomSeat.seat_number)
+        .with_for_update()
+    ).all()
+    game_model = HISTORICAL_GAME_MODELS[room.game_id]
+    game = db.scalar(
+        select(game_model)
+        .where(game_model.room_id == room.id)
+        .with_for_update()
+    )
+    settlement_response = "left"
+    seat.left_at = models.now()
+    seat.left_round = (
+        room.game_round if game is not None and game.status == "active" else None
+    )
+    db.flush()
+    if game is not None and game.status == "active":
+        if room.stake_kobo > 0 and len(active_seats) == 2:
+            winner_id = next(
+                active_seat.user_id
+                for active_seat in active_seats
+                if active_seat.user_id != user.id
+            )
+            next_state = deepcopy(game.state)
+            next_state["status"] = "finished"
+            next_state["turn_user_id"] = None
+            if "winner_user_ids" in next_state:
+                next_state["winner_user_ids"] = [winner_id]
+            else:
+                next_state["winner_user_id"] = winner_id
+            game.state = next_state
+            game.status = "finished"
+            game.version += 1
+            game.updated_at = models.now()
+            db.add(
+                PRACTICE_GAME_EVENT_MODELS[room.game_id](
+                    game_id=game.id,
+                    sequence=game.version,
+                    actor_user_id=user.id,
+                    event_type="player_forfeited",
+                    payload={
+                        "departed_user_id": user.id,
+                        "winner_user_id": winner_id,
+                        "round_number": room.game_round,
+                    },
+                    state=next_state,
+                )
+            )
+            _settle_practice_match(db, room.id, next_state)
+            settlement_response = "forfeited"
+        elif room.stake_kobo > 0 and len(active_seats) > 2:
+            next_state = _remove_departing_multiplayer_player(
+                room.game_id,
+                game.state,
+                user.id,
+            )
+            game.state = next_state
+            game.status = next_state["status"]
+            game.version += 1
+            game.updated_at = models.now()
+            db.add(
+                PRACTICE_GAME_EVENT_MODELS[room.game_id](
+                    game_id=game.id,
+                    sequence=game.version,
+                    actor_user_id=user.id,
+                    event_type="player_departed",
+                    payload={
+                        "departed_user_id": user.id,
+                        "round_number": room.game_round,
+                        "replacement_allowed": False,
+                    },
+                    state=next_state,
+                )
+            )
+            if next_state["status"] == "finished":
+                _settle_practice_match(db, room.id, next_state)
+            settlement_response = "continued_without_replacement"
+
+    room.game_restart = None
+    remaining_seats = [active_seat for active_seat in active_seats if active_seat.id != seat.id]
+    if room.host_user_id == user.id:
+        if remaining_seats:
+            room.host_user_id = remaining_seats[0].user_id
+            db.execute(
+                update(models.PracticeRoomInvitation)
+                .where(
+                    models.PracticeRoomInvitation.room_id == room.id,
+                    models.PracticeRoomInvitation.status == "pending",
+                )
+                .values(status="expired", responded_at=models.now())
+            )
+        else:
+            room.closed_at = models.now()
+    db.commit()
+    await room_updates.publish(room_id, game.version if game is not None else 0)
+    return {
+        "room_id": room_id,
+        "status": settlement_response,
+        "closed": room.closed_at is not None,
+        "host_user_id": room.host_user_id,
+    }
+
+
 @app.post("/rooms/{room_id}/invitations", status_code=201)
 def invite_player_to_practice_room(
     room_id: int,
@@ -2523,6 +2988,8 @@ def invite_player_to_practice_room(
     room = db.get(models.PracticeRoom, room_id)
     if room is None:
         raise HTTPException(404, "Practice room not found")
+    if room.closed_at is not None:
+        raise HTTPException(409, "This practice room is closed")
     if room.host_user_id != user.id:
         raise HTTPException(403, "Only the room host can invite players")
 
@@ -2530,15 +2997,21 @@ def invite_player_to_practice_room(
     game_status = db.scalar(
         select(game_model.status).where(game_model.room_id == room.id)
     )
-    if game_status is not None:
-        raise HTTPException(409, "Players can only be invited before the game starts")
+    if game_status == "active" and room.stake_kobo > 0:
+        raise HTTPException(
+            409,
+            "Replacement invitations are only available during free active games",
+        )
+    if game_status not in (None, "active", "finished"):
+        raise HTTPException(409, "This practice game cannot accept players")
 
     player_count = db.scalar(
         select(func.count(models.PracticeRoomSeat.id)).where(
-            models.PracticeRoomSeat.room_id == room.id
+            models.PracticeRoomSeat.room_id == room.id,
+            models.PracticeRoomSeat.left_at.is_(None),
         )
     ) or 0
-    if player_count >= room.max_players:
+    if game_status != "active" and player_count >= room.max_players:
         raise HTTPException(409, "This practice room is full")
 
     username = body.username.strip().lower()
@@ -2553,6 +3026,7 @@ def invite_player_to_practice_room(
         select(models.PracticeRoomSeat.id).where(
             models.PracticeRoomSeat.room_id == room.id,
             models.PracticeRoomSeat.user_id == invited_user.id,
+            models.PracticeRoomSeat.left_at.is_(None),
         )
     ):
         raise HTTPException(409, "That player is already in this room")
@@ -2609,7 +3083,10 @@ def get_room_invitations(
             models.User.username,
             models.PracticeRoom,
             select(func.count(models.PracticeRoomSeat.id))
-            .where(models.PracticeRoomSeat.room_id == models.PracticeRoom.id)
+            .where(
+                models.PracticeRoomSeat.room_id == models.PracticeRoom.id,
+                models.PracticeRoomSeat.left_at.is_(None),
+            )
             .scalar_subquery(),
         )
         .join(
@@ -2623,6 +3100,7 @@ def get_room_invitations(
         .where(
             models.PracticeRoomInvitation.invited_user_id == user.id,
             models.PracticeRoomInvitation.status == "pending",
+            models.PracticeRoom.closed_at.is_(None),
         )
         .order_by(models.PracticeRoomInvitation.created_at.desc())
         .limit(50)
@@ -2718,7 +3196,10 @@ def _completed_historical_records(db: Session) -> list[dict]:
                 models.PracticeRoomSeat.user_id,
                 models.PracticeRoomSeat.seat_number,
             )
-            .where(models.PracticeRoomSeat.room_id.in_(room_ids))
+            .where(
+                models.PracticeRoomSeat.room_id.in_(room_ids),
+                models.PracticeRoomSeat.left_at.is_(None),
+            )
             .order_by(models.PracticeRoomSeat.room_id, models.PracticeRoomSeat.seat_number)
         ).all()
         for room_id, player_id, _ in seat_rows:
@@ -3940,6 +4421,144 @@ def get_practice_game(
     if not game:
         raise HTTPException(409, "The game starts when a second player joins")
     return _game_response(game, user, db)
+
+
+@app.post("/rooms/{room_id}/game/restart")
+async def request_practice_game_restart(
+    room_id: int,
+    user: models.User = Depends(current_user),
+    db: Session = Depends(get_db),
+    body: PracticeGameRestartRequest | None = None,
+):
+    room = db.scalar(
+        select(models.PracticeRoom)
+        .where(models.PracticeRoom.id == room_id)
+        .with_for_update()
+    )
+    if room is None:
+        raise HTTPException(404, "Practice room not found")
+    seats = db.scalars(
+        select(models.PracticeRoomSeat)
+        .where(
+            models.PracticeRoomSeat.room_id == room_id,
+            models.PracticeRoomSeat.left_at.is_(None),
+        )
+        .order_by(models.PracticeRoomSeat.seat_number)
+        .with_for_update()
+    ).all()
+    player_ids = [seat.user_id for seat in seats]
+    if user.id not in player_ids:
+        raise HTTPException(403, "You are not a player in this room")
+
+    game_model = HISTORICAL_GAME_MODELS.get(room.game_id)
+    if game_model is None:
+        raise HTTPException(409, "This practice game cannot be restarted")
+    game = db.scalar(
+        select(game_model)
+        .where(game_model.room_id == room_id)
+        .with_for_update()
+    )
+    if game is None:
+        raise HTTPException(409, "The game has not started yet")
+    if game.status == "active":
+        mode = "stop_and_restart"
+    elif game.status == "finished":
+        mode = "play_again"
+    else:
+        raise HTTPException(409, "This game cannot be restarted in its current state")
+
+    current_request = room.game_restart
+    if current_request and (
+        current_request.get("round_number") != room.game_round
+        or current_request.get("mode") != mode
+    ):
+        current_request = None
+    if game.status == "active" and set(_game_state_player_ids(game.state)) != set(player_ids):
+        raise HTTPException(409, "A replacement player must join before restarting")
+
+    requested_game_id = body.game_id if body is not None else None
+    if requested_game_id is not None:
+        if room.host_user_id != user.id:
+            raise HTTPException(403, "Only the room owner can choose the next game")
+        if requested_game_id not in PLAYABLE_GAME_IDS:
+            raise HTTPException(422, "Select a supported practice-room game")
+        limits = GAME_PLAYER_LIMITS[requested_game_id]
+        if not limits[0] <= len(seats) <= limits[1]:
+            raise HTTPException(
+                422,
+                f"{requested_game_id.title()} does not support the current number of players",
+            )
+
+    if current_request is None:
+        if room.host_user_id != user.id:
+            raise HTTPException(409, "The room owner must choose the next game first")
+        next_game_id = requested_game_id or room.game_id
+        approved_user_ids = set()
+    else:
+        next_game_id = current_request.get("next_game_id", room.game_id)
+        if requested_game_id is not None and requested_game_id != next_game_id:
+            approved_user_ids = set()
+            next_game_id = requested_game_id
+        else:
+            approved_user_ids = set(current_request.get("approved_user_ids", []))
+    if requested_game_id is not None and requested_game_id != next_game_id:
+        approved_user_ids = set()
+        next_game_id = requested_game_id
+    if not GAME_PLAYER_LIMITS[next_game_id][0] <= len(seats) <= GAME_PLAYER_LIMITS[next_game_id][1]:
+        raise HTTPException(
+            409,
+            f"{next_game_id.title()} does not support the current number of players",
+        )
+
+    approved_user_ids.add(user.id)
+    room.game_restart = {
+        "round_number": room.game_round,
+        "mode": mode,
+        "next_game_id": next_game_id,
+        "approved_user_ids": sorted(approved_user_ids),
+    }
+
+    try:
+        if set(player_ids).issubset(approved_user_ids):
+            if mode == "stop_and_restart":
+                _refund_practice_match_stakes(db, room, seats)
+                db.flush()
+            if next_game_id != room.game_id:
+                old_game_id = room.game_id
+                game.state = {**game.state, "status": "stopped", "turn_user_id": None}
+                game.status = "stopped"
+                game.version += 1
+                game.updated_at = models.now()
+                db.add(
+                    PRACTICE_GAME_EVENT_MODELS[old_game_id](
+                        game_id=game.id,
+                        sequence=game.version,
+                        actor_user_id=user.id,
+                        event_type="game_stopped",
+                        payload={
+                            "next_game_id": next_game_id,
+                            "round_number": room.game_round,
+                        },
+                        state=game.state,
+                    )
+                )
+                room.game_id = next_game_id
+            room.game_round += 1
+            room.game_restart = None
+            db.flush()
+            _escrow_practice_room_stakes(db, room)
+            _start_room_game(db, room, seats)
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "The game changed; refresh and try again") from exc
+
+    response = get_practice_game(room_id, user, db)
+    await room_updates.publish(room_id, response["version"])
+    return response
 
 
 @app.get("/rooms/{room_id}/chat")
@@ -5484,6 +6103,7 @@ def _require_game_player(db: Session, room_id: int, user_id: int) -> None:
         select(models.PracticeRoomSeat).where(
             models.PracticeRoomSeat.room_id == room_id,
             models.PracticeRoomSeat.user_id == user_id,
+            models.PracticeRoomSeat.left_at.is_(None),
         )
     )
     if not seat:
@@ -5568,6 +6188,79 @@ def _turn_started_at(state: dict[str, Any], game_created_at: datetime) -> dateti
     return state.get("turn_started_at") or game_created_at
 
 
+def _practice_room_round_response(
+    room_id: int,
+    user_id: int,
+    db: Session,
+) -> dict:
+    room = db.get(models.PracticeRoom, room_id)
+    if room is None:
+        raise HTTPException(404, "Practice room not found")
+    seats = db.execute(
+        select(
+            models.PracticeRoomSeat.user_id,
+            models.PracticeRoomSeat.seat_number,
+            models.User.username,
+        )
+        .join(models.User, models.User.id == models.PracticeRoomSeat.user_id)
+        .where(
+            models.PracticeRoomSeat.room_id == room_id,
+            models.PracticeRoomSeat.left_at.is_(None),
+        )
+        .order_by(models.PracticeRoomSeat.seat_number)
+    ).all()
+    player_ids = [seat.user_id for seat in seats]
+    request = room.game_restart
+    valid_request = (
+        request
+        if request and request.get("round_number") == room.game_round
+        else None
+    )
+    approved_user_ids = (
+        set(valid_request.get("approved_user_ids", [])).intersection(player_ids)
+        if valid_request
+        else set()
+    )
+    game_model = HISTORICAL_GAME_MODELS[room.game_id]
+    game = db.scalar(
+        select(game_model).where(game_model.room_id == room_id)
+    )
+    missing_player_ids = (
+        set(_game_state_player_ids(game.state)) - set(player_ids)
+        if game is not None and game.status == "active"
+        else set()
+    )
+    return {
+        "round_number": room.game_round,
+        "game_id": room.game_id,
+        "host_user_id": room.host_user_id,
+        "viewer_is_host": room.host_user_id == user_id,
+        "stake_kobo": room.stake_kobo,
+        "replacement_pending": bool(missing_player_ids),
+        "replacement_pending_count": len(missing_player_ids),
+        "players": [
+            {"user_id": seat.user_id, "seat_number": seat.seat_number, "username": seat.username}
+            for seat in seats
+        ],
+        "compatible_game_ids": sorted(
+            game_id
+            for game_id, (minimum, maximum) in GAME_PLAYER_LIMITS.items()
+            if minimum <= len(seats) <= maximum
+        ),
+        "restart_vote": (
+            {
+                "mode": valid_request["mode"],
+                "next_game_id": valid_request.get("next_game_id", room.game_id),
+                "approved_player_count": len(approved_user_ids),
+                "required_player_count": len(seats),
+                "viewer_approved": user_id in approved_user_ids,
+            }
+            if valid_request
+            else None
+        ),
+    }
+
+
 def _game_response(
     game: models.DraughtsGame,
     user: models.User,
@@ -5593,6 +6286,7 @@ def _game_response(
         "version": game.version,
         "state": state,
         "players": {"red": red_username, "black": black_username},
+        "room_round": _practice_room_round_response(game.room_id, user.id, db),
         "player_display_names": {
             "red": display_names[game.red_player_id],
             "black": display_names[game.black_player_id],
@@ -5644,6 +6338,7 @@ def _chess_game_response(
         "version": game.version,
         "state": state,
         "players": {"white": white_username, "black": black_username},
+        "room_round": _practice_room_round_response(game.room_id, user.id, db),
         "player_display_names": {
             "white": display_names[game.white_player_id],
             "black": display_names[game.black_player_id],
@@ -5690,6 +6385,7 @@ def _golf_game_response(
         "version": game.version,
         "state": state,
         "players": player_names,
+        "room_round": _practice_room_round_response(game.room_id, user.id, db),
         "viewer": {
             "user_id": user.id,
             "is_turn": state["turn_user_id"] == user.id and game.status == "active",
@@ -5730,6 +6426,7 @@ def _polo_game_response(
         "version": game.version,
         "state": state,
         "players": player_names,
+        "room_round": _practice_room_round_response(game.room_id, user.id, db),
         "viewer": {
             "user_id": user.id,
             "is_turn": state["turn_user_id"] == user.id and game.status == "active",
@@ -5774,6 +6471,7 @@ def _snooker_game_response(
         "version": game.version,
         "state": state,
         "players": player_names,
+        "room_round": _practice_room_round_response(game.room_id, user.id, db),
         "viewer": {
             "user_id": user.id,
             "is_turn": state["turn_user_id"] == user.id and game.status == "active",
@@ -5921,22 +6619,25 @@ def _ludo_game_response(
         )
         for player in state["players"]
     }
+    private_fairness = state.get("_fairness")
+    start_event = db.scalar(
+        select(models.LudoGameEvent)
+        .where(
+            models.LudoGameEvent.game_id == game.id,
+            models.LudoGameEvent.event_type.in_(("game_started", "game_restarted")),
+        )
+        .order_by(models.LudoGameEvent.sequence.desc())
+        .limit(1)
+    )
     roll_events = db.scalars(
         select(models.LudoGameEvent)
         .where(
             models.LudoGameEvent.game_id == game.id,
             models.LudoGameEvent.event_type == "die_rolled",
+            models.LudoGameEvent.sequence > (start_event.sequence if start_event else -1),
         )
         .order_by(models.LudoGameEvent.sequence)
     ).all()
-    private_fairness = state.get("_fairness")
-    start_event = db.scalar(
-        select(models.LudoGameEvent).where(
-            models.LudoGameEvent.game_id == game.id,
-            models.LudoGameEvent.sequence == 0,
-            models.LudoGameEvent.event_type == "game_started",
-        )
-    )
     committed_hash = (
         start_event.payload.get("server_seed_hash") if start_event else None
     )
@@ -5983,6 +6684,7 @@ def _ludo_game_response(
         "version": game.version,
         "state": public_state,
         "players": players,
+        "room_round": _practice_room_round_response(game.room_id, user.id, db),
         "viewer": {
             "user_id": user.id,
             "color": viewer["color"],
@@ -6039,6 +6741,7 @@ def _whot_game_response(
         "version": game.version,
         "state": public_state,
         "players": player_names,
+        "room_round": _practice_room_round_response(game.room_id, user.id, db),
         "viewer": {
             "user_id": user.id,
             "is_turn": state["turn_user_id"] == user.id and game.status == "active",

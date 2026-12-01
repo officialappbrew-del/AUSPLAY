@@ -5810,6 +5810,8 @@ function HomeApp() {
   const [activeGame, setActiveGame] = useState(null);
   const [gameConnectionStatus, setGameConnectionStatus] = useState("offline");
   const [confirmQuitGame, setConfirmQuitGame] = useState(false);
+  const [confirmLeaveRoom, setConfirmLeaveRoom] = useState(false);
+  const [selectedRestartGameId, setSelectedRestartGameId] = useState("");
   const [soloGameOpen, setSoloGameOpen] = useState(false);
   const [soloGameId, setSoloGameId] = useState("draughts");
   const [startSoloAfterAuth, setStartSoloAfterAuth] = useState(false);
@@ -5895,6 +5897,17 @@ function HomeApp() {
       .sort((a, b) => a - b)
       .join(",")
     : "";
+
+  useEffect(() => {
+    setSelectedRestartGameId(
+      activeGame?.room_round?.restart_vote?.next_game_id || activeGame?.game_id || "",
+    );
+  }, [
+    activeGame?.room_id,
+    activeGame?.game_id,
+    activeGame?.room_round?.round_number,
+    activeGame?.room_round?.restart_vote?.next_game_id,
+  ]);
 
   useEffect(() => {
     api.getGames()
@@ -6127,7 +6140,7 @@ function HomeApp() {
   }, [session?.token, session?.username]);
   useEffect(() => {
     const resultKey = activeGame?.status === "finished" && session
-      ? `${activeGame.room_id}:${activeGame.state.status}`
+      ? `${activeGame.room_id}:${activeGame.room_round?.round_number || 1}:${activeGame.state.status}`
       : "";
     if (!resultKey || loadedResults.current === resultKey) return;
     loadedResults.current = resultKey;
@@ -6476,6 +6489,29 @@ function HomeApp() {
       setSelectedSquare(null);
     } catch (err) {
       setNotice(err.message);
+    } finally {
+      setGameActionPending(false);
+    }
+  }
+
+  async function leavePracticeRoom(roomId) {
+    setGameActionPending(true);
+    setNotice("");
+    try {
+      const result = await api.leavePracticeRoom(session.token, roomId);
+      clearResumeContext(session?.username);
+      setActiveGame(null);
+      setWaitingRoomId(null);
+      await reloadRooms();
+      setNotice(result.status === "forfeited"
+        ? "You left the room. The match was awarded to the remaining player."
+        : result.status === "continued_without_replacement"
+          ? "You left the room. The staked match continues without a replacement."
+          : result.closed
+            ? "You left the room; it was closed because no players remained."
+            : "You left the practice room.");
+    } catch (error) {
+      setNotice(`Could not leave the practice room: ${error.message}`);
     } finally {
       setGameActionPending(false);
     }
@@ -6906,6 +6942,23 @@ function HomeApp() {
     }
   }
 
+  async function requestPracticeGameRestart(gameId = selectedRestartGameId) {
+    if (!activeGame) return;
+    setGameActionPending(true);
+    setNotice("");
+    try {
+      setActiveGame(await api.requestPracticeGameRestart(
+        session.token,
+        activeGame.room_id,
+        activeGame.room_round?.viewer_is_host ? gameId : undefined,
+      ));
+    } catch (err) {
+      setNotice(err.message);
+    } finally {
+      setGameActionPending(false);
+    }
+  }
+
   const playerOptions = ["draughts", "chess", "polo", "snooker"].includes(gameId) ? [2] : [2, 3, 4];
   const selectedGame = games.find((game) => game.id === selectedGameFilter);
   const filteredRooms = filterRooms(rooms, {
@@ -6919,6 +6972,25 @@ function HomeApp() {
   const activeGameName = activeGame
     ? games.find((game) => game.id === activeGame.game_id)?.name || activeGame.game_id
     : "";
+  const expectedRestartMode = activeGame?.status === "finished"
+    ? "play_again"
+    : "stop_and_restart";
+  const restartVote = activeGame?.room_round?.restart_vote?.mode === expectedRestartMode
+    ? activeGame.room_round.restart_vote
+    : null;
+  const restartGameId = selectedRestartGameId
+    || restartVote?.next_game_id
+    || activeGame?.game_id;
+  const restartGameName = games.find((game) => game.id === restartGameId)?.name
+    || restartGameId;
+  const restartLabel = activeGame?.status === "finished"
+    ? `Play again as ${restartGameName}`
+    : `Stop and restart as ${restartGameName}`;
+  const restartButtonLabel = restartVote?.viewer_approved
+    ? `Waiting for players (${restartVote.approved_player_count}/${restartVote.required_player_count})`
+    : restartVote?.approved_player_count
+      ? `${restartLabel} (${restartVote.approved_player_count}/${restartVote.required_player_count})`
+      : restartLabel;
   const draughtsCaptureMoves = activeGame?.game_id === "draughts"
     ? activeGame.legal_moves.filter((move) => move.capture_x != null)
     : [];
@@ -7764,6 +7836,12 @@ function HomeApp() {
             <ActionButton className="link" onClick={closeWaitingRoom}>
               Back to practice rooms
             </ActionButton>
+            <ActionButton
+              className="link"
+              onClick={() => setConfirmLeaveRoom(true)}
+            >
+              Leave room
+            </ActionButton>
           </div>
           <div className="card room-lobby-card">
             <div className="room-lobby-status-heading">
@@ -7838,6 +7916,45 @@ function HomeApp() {
               </p>
             </div>
             <div className="room-actions">
+              {activeGame.room_round?.viewer_is_host
+                && activeGame.room_round.compatible_game_ids?.length > 1 && (
+                  <label className="restart-game-picker">
+                    Next match
+                    <select
+                      value={restartGameId}
+                      onChange={(event) => setSelectedRestartGameId(event.target.value)}
+                      disabled={gameActionPending || restartVote?.viewer_approved}
+                    >
+                      {activeGame.room_round.compatible_game_ids.map((candidateId) => (
+                        <option key={candidateId} value={candidateId}>
+                          {games.find((game) => game.id === candidateId)?.name || candidateId}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              <ActionButton
+                className="btn"
+                onClick={requestPracticeGameRestart}
+                disabled={
+                  gameActionPending
+                  || restartVote?.viewer_approved
+                  || (!activeGame.room_round?.viewer_is_host && !restartVote)
+                  || activeGame.room_round?.replacement_pending
+                }
+                title={activeGame.status === "finished"
+                  ? "The room owner chooses the game; all players must agree to play again"
+                  : "The room owner chooses the next game; all players must agree to stop and restart"}
+              >
+                {restartButtonLabel}
+              </ActionButton>
+              <ActionButton
+                className="btn"
+                onClick={() => setConfirmLeaveRoom(true)}
+                disabled={gameActionPending}
+              >
+                Leave room
+              </ActionButton>
               <GameHelpButton
                 gameId={activeGame.game_id}
                 gameName={activeGameName}
@@ -7853,6 +7970,22 @@ function HomeApp() {
               </ActionButton>
             </div>
           </div>
+          {activeGame.room_round?.viewer_is_host
+            && (activeGame.status === "finished"
+              || (activeGame.status === "active" && activeGame.room_round.stake_kobo === 0)) && (
+              <div className="room-replacement-invite">
+                <p>
+                  {activeGame.status === "active"
+                    ? "Invite a replacement. They can take the open seat after its player leaves."
+                    : "Invite a new player for the next match. Everyone must agree before it starts."}
+                </p>
+                <RoomInvitationForm
+                  key={`active-${activeGame.room_id}`}
+                  token={session.token}
+                  roomId={activeGame.room_id}
+                />
+              </div>
+            )}
           {activeGame.game_id === "snooker" ? (
             activeGame.state.mode === "table" ? (
               <SnookerTable
@@ -8035,6 +8168,24 @@ function HomeApp() {
             />
           )}
         </section>
+      )}
+
+      {confirmLeaveRoom && (activeGame || waitingRoom) && (
+        <ConfirmDialog
+          title="Leave this practice room?"
+          message={activeGame?.room_round?.stake_kobo > 0
+            ? activeGame.room_round.players.length === 2
+              ? "Leaving a two-player staked match forfeits the match to the other player."
+              : "The staked match continues without you, and no replacement can join this round."
+            : "You will leave your seat. In an active free match, the room owner can invite a replacement to take it over."}
+          confirmLabel="Leave room"
+          onCancel={() => setConfirmLeaveRoom(false)}
+          onConfirm={() => {
+            setConfirmLeaveRoom(false);
+            const roomId = activeGame?.room_id || waitingRoom?.id;
+            if (roomId) leavePracticeRoom(roomId);
+          }}
+        />
       )}
 
       <footer>

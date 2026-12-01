@@ -117,6 +117,8 @@ export const invitePracticeRoomPlayer = (token, roomId, username) =>
   }, token);
 export const joinPracticeRoom = (token, roomId) =>
   request(`/rooms/${roomId}/join`, { method: "POST" }, token);
+export const leavePracticeRoom = (token, roomId) =>
+  request(`/rooms/${roomId}/leave`, { method: "POST" }, token);
 export const getRoomInvitations = (token) => request("/room-invitations", {}, token);
 export const acceptRoomInvitation = (token, invitationId) =>
   request(`/room-invitations/${invitationId}/accept`, { method: "POST" }, token);
@@ -178,6 +180,11 @@ export const finalizeWalletWithdrawal = (token, withdrawalId, otp) =>
   }, token);
 export const getPracticeGame = (token, roomId) =>
   request(`/rooms/${roomId}/game`, {}, token);
+export const requestPracticeGameRestart = (token, roomId, gameId) =>
+  request(`/rooms/${roomId}/game/restart`, {
+    method: "POST",
+    body: JSON.stringify(gameId ? { game_id: gameId } : {}),
+  }, token);
 export const getPracticeRoomChat = (token, roomId, before) =>
   request(`/rooms/${roomId}/chat${before ? `?before=${before}` : ""}`, {}, token);
 export const sendPracticeRoomChat = (token, roomId, content) =>

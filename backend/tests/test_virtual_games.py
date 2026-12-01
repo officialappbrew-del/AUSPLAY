@@ -894,7 +894,12 @@ class VirtualGameTests(unittest.TestCase):
                 {"status": "finished", "winner_user_id": self.player_a_id},
             )
             db.commit()
-            settlement = db.get(models.PracticeMatchSettlement, room.id)
+            settlement = db.scalar(
+                select(models.PracticeMatchRoundSettlement).where(
+                    models.PracticeMatchRoundSettlement.room_id == room.id,
+                    models.PracticeMatchRoundSettlement.round_number == 1,
+                )
+            )
             winner_balance = main._wallet_balance(db, self.player_a_id)
             loser_balance = main._wallet_balance(db, self.player_b_id)
             locked = main._wallet_balance(db, self.player_a_id, "locked")

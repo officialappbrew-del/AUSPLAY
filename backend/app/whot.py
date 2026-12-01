@@ -3,6 +3,13 @@ from secrets import SystemRandom
 from typing import Any
 
 SUITS = ("circle", "triangle", "cross", "square", "star")
+SUIT_NUMBERS = {
+    "circle": (1, 2, 3, 4, 5, 7, 8, 10, 11, 12, 13, 14),
+    "triangle": (1, 2, 3, 4, 5, 7, 8, 10, 11, 12, 13, 14),
+    "cross": (1, 2, 3, 5, 7, 10, 11, 13, 14),
+    "square": (1, 2, 3, 5, 7, 10, 11, 13, 14),
+    "star": (1, 2, 3, 4, 5, 7, 8),
+}
 HAND_SIZE = 5
 
 
@@ -10,13 +17,7 @@ def build_deck() -> list[dict[str, Any]]:
     cards = [
         {"id": f"{suit}-{number}", "suit": suit, "number": number}
         for suit in SUITS
-        for number in range(1, 15)
-        if number not in (6, 9)
-        and not (number == 8 and suit not in ("circle", "triangle", "star"))
-        and not (number in (4, 7) and suit == "square")
-        and not (number == 4 and suit == "cross")
-        and not (number == 12 and suit not in ("circle", "triangle"))
-        and not (suit == "star" and number not in (1, 2, 3, 5, 7, 8))
+        for number in SUIT_NUMBERS[suit]
     ]
     cards.extend(
         {"id": f"whot-{copy}", "suit": None, "number": 20}

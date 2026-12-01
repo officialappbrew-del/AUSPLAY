@@ -44,9 +44,9 @@ scores are not independently verified.
 Snooker uses a best-of-three frame scorecard; players enter break points for each frame,
 and the first to two frame wins takes the match. Frame and match ties are supported.
 These scorecard scores are not independently verified.
-Whot uses a 52-card deck and deals five cards; there are no 6s or 9s, Square 4s or 7s,
-Cross 4s, or Square 12s. 8s appear only on Circle, Triangle, and Star, and 12s only on Circle and Triangle.
-Star has only 1, 2, 3, 5, 7, and 8.
+Whot uses a 54-card deck and deals five cards. Circle and Triangle have 1, 2, 3, 4,
+5, 7, 8, 10, 11, 12, 13, and 14; Cross and Square have 1, 2, 3, 5, 7, 10, 11, 13,
+and 14; Star has 1, 2, 3, 4, 5, 7, and 8. The deck also has five Whot 20 wild cards.
 Cards match by suit or number. A 1 holds
 the next player, a 2 or 5 makes the next player draw two or three and skip, an 8 skips the next
 player, a 14 makes each opponent draw
@@ -59,6 +59,15 @@ per-player NGN stake selected by the room creator. The stake is displayed before
 escrowed only when the room fills and its game starts. A sole winner receives the pot less 10%
 of losing stakes; a tie refunds each player's stake. Financial matches settle immediately when
 the game engine records a result. A later dispute does not reverse a completed payment.
+The room owner chooses the game for the next match; all seated players must approve a
+rematch. A rematch keeps the room and stake, while each match settles independently.
+Unanimously stopped matches refund the current round's locked stakes before the next
+match begins. Players may leave at any time; ownership transfers to a remaining player,
+or an empty room is closed. In a free active match, the owner can invite a replacement
+who takes over the vacated seat and its current game progress. Active staked matches do
+not allow replacements: a two-player departure forfeits to the opponent, while a
+multiplayer match continues without the departing player. The owner may invite new
+players after a match ends for the next rematch.
 
 The Virtual Games section offers timed prediction rounds. Players can select outcomes across
 rounds, enter one stake, and submit an accumulator; the stake is moved from available to locked

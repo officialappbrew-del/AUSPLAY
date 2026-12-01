@@ -66,6 +66,30 @@ ROUND_SLOTS_SPEC = importlib.util.spec_from_file_location(
 )
 ROUND_SLOTS_MIGRATION = importlib.util.module_from_spec(ROUND_SLOTS_SPEC)
 ROUND_SLOTS_SPEC.loader.exec_module(ROUND_SLOTS_MIGRATION)
+ROOM_REMATCH_MIGRATION_PATH = (
+    Path(__file__).resolve().parents[1]
+    / "alembic"
+    / "versions"
+    / "41d8e6a90c2b_room_game_rematches.py"
+)
+ROOM_REMATCH_SPEC = importlib.util.spec_from_file_location(
+    "practice_room_rematch_migration",
+    ROOM_REMATCH_MIGRATION_PATH,
+)
+ROOM_REMATCH_MIGRATION = importlib.util.module_from_spec(ROOM_REMATCH_SPEC)
+ROOM_REMATCH_SPEC.loader.exec_module(ROOM_REMATCH_MIGRATION)
+ROOM_DEPARTURES_MIGRATION_PATH = (
+    Path(__file__).resolve().parents[1]
+    / "alembic"
+    / "versions"
+    / "8b7fd930c0a1_room_departures_and_game_choices.py"
+)
+ROOM_DEPARTURES_SPEC = importlib.util.spec_from_file_location(
+    "practice_room_departures_migration",
+    ROOM_DEPARTURES_MIGRATION_PATH,
+)
+ROOM_DEPARTURES_MIGRATION = importlib.util.module_from_spec(ROOM_DEPARTURES_SPEC)
+ROOM_DEPARTURES_SPEC.loader.exec_module(ROOM_DEPARTURES_MIGRATION)
 
 
 class SchemaRepairMigrationTests(unittest.TestCase):
@@ -82,6 +106,17 @@ class SchemaRepairMigrationTests(unittest.TestCase):
             Column("host_user_id", Integer, ForeignKey("users.id"), nullable=False),
             Column("max_players", Integer, nullable=False),
             Column("created_at", DateTime, nullable=False),
+        )
+        Table(
+            "practice_room_seats",
+            metadata,
+            Column("id", Integer, primary_key=True),
+            Column("room_id", Integer, ForeignKey("practice_rooms.id"), nullable=False),
+            Column("user_id", Integer, ForeignKey("users.id"), nullable=False),
+            Column("seat_number", Integer, nullable=False),
+            Column("joined_at", DateTime, nullable=False),
+            UniqueConstraint("room_id", "seat_number"),
+            UniqueConstraint("room_id", "user_id"),
         )
         Table(
             "virtual_rounds",
@@ -179,9 +214,28 @@ class SchemaRepairMigrationTests(unittest.TestCase):
                 ROUND_SLOTS_MIGRATION.upgrade()
                 ROUND_SLOTS_MIGRATION.upgrade()
 
+            connection.exec_driver_sql(
+                """
+                INSERT INTO practice_match_settlements (
+                    room_id, total_pot_kobo, commission_kobo, status, created_at
+                ) VALUES (1, 2000, 100, 'settled', '2026-11-28 00:00:00')
+                """
+            )
+            with Operations.context(operations):
+                ROOM_REMATCH_MIGRATION.upgrade()
+                ROOM_REMATCH_MIGRATION.upgrade()
+                ROOM_DEPARTURES_MIGRATION.upgrade()
+                ROOM_DEPARTURES_MIGRATION.upgrade()
+
             schema = inspect(connection)
             expected_columns = {
-                "practice_rooms": {"stake_kobo"},
+                "practice_rooms": {
+                    "stake_kobo",
+                    "game_round",
+                    "game_restart",
+                    "closed_at",
+                },
+                "practice_room_seats": {"left_at", "left_round"},
                 "virtual_rounds": {"is_demo", "commission_kobo", "slot_number"},
                 "virtual_bets": {"stake_kobo", "payout_kobo"},
             }
@@ -192,8 +246,32 @@ class SchemaRepairMigrationTests(unittest.TestCase):
                 "practice_match_settlements",
                 "admin_wallet_topups",
                 "wallet_withdrawals",
+                "practice_match_round_settlements",
             ):
                 self.assertTrue(schema.has_table(table))
+            room_seat_indexes = {
+                index["name"]: index
+                for index in schema.get_indexes("practice_room_seats")
+            }
+            self.assertEqual(
+                room_seat_indexes["uq_practice_room_active_seat_number"]["column_names"],
+                ["room_id", "seat_number"],
+            )
+            self.assertEqual(
+                room_seat_indexes["uq_practice_room_active_user"]["column_names"],
+                ["room_id", "user_id"],
+            )
+            legacy_settlement = connection.exec_driver_sql(
+                """
+                SELECT round_number, total_pot_kobo, commission_kobo, status
+                FROM practice_match_round_settlements
+                WHERE room_id = 1
+                """
+            ).one()
+            self.assertEqual(
+                tuple(legacy_settlement),
+                (1, 2000, 100, "settled"),
+            )
 
             virtual_bets = Table(
                 "virtual_bets",
