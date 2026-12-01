@@ -154,7 +154,7 @@ def take_shot(
 
     if cue_potted:
         cue_ball = next(ball for ball in potted if ball["id"] == "cue")
-        cue_ball.update(x=200.0, y=300.0)
+        cue_ball.update(x=190.0, y=355.0)
         result["balls"].append(cue_ball)
 
     if foul:
@@ -208,7 +208,7 @@ def take_shot(
 
 def _initial_balls() -> list[dict[str, Any]]:
     balls = [
-        {"id": "cue", "color": "cue", "x": 200.0, "y": 300.0, "radius": BALL_RADIUS}
+        {"id": "cue", "color": "cue", "x": 190.0, "y": 355.0, "radius": BALL_RADIUS}
     ]
     for color, (x, y) in COLOR_SPOTS.items():
         balls.append({"id": color, "color": color, "x": x, "y": y, "radius": BALL_RADIUS})

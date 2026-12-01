@@ -66,9 +66,13 @@ class SnookerEngineTests(unittest.TestCase):
         self.assertEqual(sum(ball["color"] == "red" for ball in state["balls"]), 15)
         self.assertEqual(state["ball_on"], "red")
         self.assertEqual(state["turn_user_id"], 1)
+        cue = next(ball for ball in state["balls"] if ball["id"] == "cue")
+        self.assertTrue(snooker._inside_d(cue["x"], cue["y"]))
 
     def test_wrong_first_contact_awards_foul_points_and_changes_turn(self):
         state = snooker.initial_match_state([1, 2])
+        cue = next(ball for ball in state["balls"] if ball["id"] == "cue")
+        cue.update(x=200.0, y=300.0)
         result = snooker.take_shot(state, 1, 0, 0.1)
         self.assertTrue(result["last_shot"]["foul"])
         self.assertEqual(result["last_shot"]["first_contact"], "brown")

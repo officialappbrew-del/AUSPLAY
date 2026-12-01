@@ -4160,7 +4160,6 @@ function SnookerTable({ game, onTakeShot, actionPending }) {
   const [shotAnimationFinished, setShotAnimationFinished] = useState(false);
   const [shotResultReceived, setShotResultReceived] = useState(false);
   const [shotRequestStarted, setShotRequestStarted] = useState(false);
-  const shotResultReceivedAt = useRef(null);
   const currentPlayer = state.players.find(
     (player) => player.user_id === state.turn_user_id,
   );
@@ -4187,7 +4186,6 @@ function SnookerTable({ game, onTakeShot, actionPending }) {
     setCuePlaced(false);
     setDragging(false);
     if (shotMotion && game.version !== shotMotion.version) {
-      shotResultReceivedAt.current = performance.now();
       setShotResultReceived(true);
     }
   }, [game.version, shotMotion]);
@@ -4196,25 +4194,13 @@ function SnookerTable({ game, onTakeShot, actionPending }) {
     if (!shotMotion) return undefined;
     let animationFrame;
     const animateCue = (timestamp) => {
-      const elapsed = timestamp - shotMotion.startedAt;
-      const rawProgress = Math.min(1, Math.max(0, elapsed / shotMotion.duration));
-      const contactGate = 0.88;
-      let progress = Math.min(rawProgress, contactGate);
-      if (shotResultReceivedAt.current !== null && rawProgress >= contactGate) {
-        const releaseAt = Math.max(
-          shotMotion.startedAt + shotMotion.duration * contactGate,
-          shotResultReceivedAt.current,
-        );
-        const approachProgress = Math.min(
-          1,
-          Math.max(0, (timestamp - releaseAt) / (shotMotion.duration * (1 - contactGate))),
-        );
-        progress = contactGate + approachProgress * (1 - contactGate);
-      }
-      const easedProgress = 1 - ((1 - progress) ** 2);
+      const progress = Math.min(
+        1,
+        Math.max(0, (timestamp - shotMotion.startedAt) / shotMotion.duration),
+      );
       setAnimatedCuePosition({
-        x: shotMotion.startX + shotMotion.directionX * shotMotion.distance * easedProgress,
-        y: shotMotion.startY + shotMotion.directionY * shotMotion.distance * easedProgress,
+        x: shotMotion.startX + shotMotion.directionX * shotMotion.distance * progress,
+        y: shotMotion.startY + shotMotion.directionY * shotMotion.distance * progress,
       });
       if (progress < 1) {
         animationFrame = requestAnimationFrame(animateCue);
@@ -4260,7 +4246,7 @@ function SnookerTable({ game, onTakeShot, actionPending }) {
   }
 
   function handlePointerDown(event) {
-    if (!viewer.is_turn || actionPending || isFinished) return;
+    if (!viewer.is_turn || actionPending || shotMotion || isFinished) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     const point = getPoint(event);
@@ -4315,7 +4301,6 @@ function SnookerTable({ game, onTakeShot, actionPending }) {
     setShotAnimationFinished(false);
     setShotResultReceived(false);
     setShotRequestStarted(false);
-    shotResultReceivedAt.current = null;
     setShotMotion({
       version: game.version,
       startX: cueX,
@@ -4323,7 +4308,7 @@ function SnookerTable({ game, onTakeShot, actionPending }) {
       directionX,
       directionY,
       distance: travelDistance,
-      duration: 1600 + power * 600,
+      duration: 3000 + power * 1000,
       startedAt: performance.now(),
     });
     onTakeShot({
@@ -4469,7 +4454,7 @@ function SnookerTable({ game, onTakeShot, actionPending }) {
               step="0.05"
               value={power}
               onChange={(event) => setPower(Number(event.target.value))}
-              disabled={actionPending}
+              disabled={actionPending || Boolean(shotMotion)}
             />
           </label>
         )}
