@@ -44,8 +44,9 @@ scores are not independently verified.
 Snooker uses a best-of-three frame scorecard; players enter break points for each frame,
 and the first to two frame wins takes the match. Frame and match ties are supported.
 These scorecard scores are not independently verified.
-Whot uses a 59-card deck and deals five cards; there are no 6s or 9s, Square 4s, or Cross 4s,
-and 8s appear only on Circle, Triangle, and Star. Cards match by suit or number. A 1 holds
+Whot uses a 55-card deck and deals five cards; there are no 6s or 9s, Square 4s, or Cross 4s,
+and 8s appear only on Circle, Triangle, and Star. Star has only 1, 2, 3, 5, 7, and 8.
+Cards match by suit or number. A 1 holds
 the next player, a 2 or 5 makes the next player draw two or three and skip, an 8 skips the next
 player, a 14 makes each opponent draw
 one while the player keeps their turn, and WHOT 20 chooses the next suit. Penalty cards do not
