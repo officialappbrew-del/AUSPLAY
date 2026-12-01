@@ -4283,7 +4283,7 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
                   ? `${players[state.winner_user_id]} won`
                   : viewer.is_turn
                     ? "Your turn"
-                    : `Waiting: ${activePlayerName}`}
+                    : `Waiting for ${activePlayerName} to play`}
               </strong>
               <span className="whot-status-meta">
                 <span
@@ -4342,7 +4342,7 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
                 gameActive={state.status === "active"}
                 turnStartedAt={game.turn_started_at}
               />
-              Your cards
+              <span>{players[viewerPlayer.user_id]} (You) — Your cards</span>
             </strong>
             <div className="whot-hand-controls">
               {handPageCount > 1 && (
