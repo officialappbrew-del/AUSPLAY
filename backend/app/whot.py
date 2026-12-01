@@ -11,7 +11,10 @@ def build_deck() -> list[dict[str, Any]]:
         {"id": f"{suit}-{number}", "suit": suit, "number": number}
         for suit in SUITS
         for number in range(1, 15)
-        if not (suit == "star" and number in (10, 14))
+        if number not in (6, 9)
+        and not (number == 8 and suit not in ("circle", "triangle", "star"))
+        and not (number == 4 and suit in ("square", "cross"))
+        and not (suit == "star" and number in (10, 14))
     ]
     cards.extend(
         {"id": f"whot-{copy}", "suit": None, "number": 20}
