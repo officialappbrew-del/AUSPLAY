@@ -1,3 +1,4 @@
+from copy import deepcopy
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -145,6 +146,89 @@ class SoloGamesTests(unittest.TestCase):
         )
         self.assertEqual(computer["hand"], [])
         self.assertGreater(computer["card_count"], 0)
+
+    def test_solo_computer_draws_its_penalty_cards_but_leaves_human_penalty_pending(self):
+        computer_id = -self.user_id
+        state = whot.initial_state([self.user_id, computer_id])
+        state["players"][0]["hand"] = [
+            {"id": "triangle-9", "suit": "triangle", "number": 9}
+        ]
+        state["players"][1]["hand"] = [
+            {"id": "circle-2", "suit": "circle", "number": 2},
+            {"id": "square-9", "suit": "square", "number": 9},
+        ]
+        state["draw_pile"] = [
+            {"id": f"cross-{number}", "suit": "cross", "number": number}
+            for number in range(1, 6)
+        ]
+        state["discard_pile"] = [
+            {"id": "circle-3", "suit": "circle", "number": 3}
+        ]
+        state["current_suit"] = "circle"
+        state["turn_user_id"] = computer_id
+
+        result = solo_games._play_whot_computer_turns(state, computer_id, 50)
+
+        self.assertEqual(result["turn_user_id"], self.user_id)
+        self.assertEqual(len(result["players"][0]["hand"]), 1)
+        self.assertEqual(
+            whot.pending_draw_for(result, self.user_id),
+            {"reason": "pick_2", "remaining": 2},
+        )
+
+        result = whot.draw_card(result, self.user_id)
+        self.assertEqual(len(result["players"][0]["hand"]), 2)
+        self.assertEqual(whot.pending_draw_for(result, self.user_id)["remaining"], 1)
+
+    def test_solo_computer_pick_two_returns_manual_draw_prompt_to_player(self):
+        with self.session_factory() as db:
+            started = self._start(db, "whot")
+            solo_session = db.get(
+                models.SoloGameSession,
+                started["session"]["solo_session_id"],
+            )
+            state = deepcopy(solo_session.state)
+            computer_id = -self.user_id
+            state["players"][0]["hand"] = [
+                {"id": "circle-9", "suit": "circle", "number": 9},
+                {"id": "triangle-6", "suit": "triangle", "number": 6},
+            ]
+            state["players"][1]["hand"] = [
+                {"id": "circle-2", "suit": "circle", "number": 2},
+                {"id": "square-9", "suit": "square", "number": 9},
+            ]
+            state["discard_pile"] = [
+                {"id": "circle-3", "suit": "circle", "number": 3}
+            ]
+            state["current_suit"] = "circle"
+            state["draw_pile"] = [
+                {"id": f"cross-{number}", "suit": "cross", "number": number}
+                for number in range(1, 7)
+            ]
+            state["turn_user_id"] = self.user_id
+            solo_session.state = state
+            db.commit()
+
+            result = self._action(
+                db,
+                "whot",
+                started["session"],
+                {"action": "play_card", "card_id": "circle-9"},
+            )
+
+        session = result["session"]
+        self.assertTrue(session["viewer"]["is_turn"])
+        self.assertTrue(session["can_draw"])
+        self.assertEqual(
+            session["state"]["pending_draw"],
+            {"reason": "pick_2", "remaining": 2},
+        )
+        human = next(
+            player
+            for player in session["state"]["players"]
+            if player["user_id"] == self.user_id
+        )
+        self.assertEqual(human["card_count"], 1)
 
     def test_scorecards_generate_opponent_scores_and_unlock_only_their_game(self):
         with self.session_factory() as db:

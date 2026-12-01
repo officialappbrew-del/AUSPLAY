@@ -244,6 +244,9 @@ def _play_whot_computer_turns(
     for _ in range(COMPUTER_TURN_LIMIT):
         if state["status"] != "active" or state["turn_user_id"] != computer_id:
             return state
+        if whot.pending_draw_for(state, computer_id):
+            state = whot.draw_card(state, computer_id)
+            continue
         moves = whot.legal_moves(state, computer_id)
         if not moves:
             state = whot.draw_card(state, computer_id)

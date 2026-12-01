@@ -4247,17 +4247,30 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
     else if (!pendingWhotCardId && dialog.open) dialog.close();
   }, [pendingWhotCardId]);
   const activePlayerName = players[state.turn_user_id];
-  const resultMessage = state.last_result === "general_market"
-    ? "Everyone drew."
-    : state.last_result === "held"
-      ? "Next player held."
-      : state.last_result === "suspended"
-        ? "Next player skipped."
-        : state.last_result?.startsWith("drew_")
-          ? `Next player drew ${state.last_result.match(/drew_(\d+)/)?.[1] || ""}.`
-          : state.last_result === "drew_card"
-            ? "Card drawn."
-            : "";
+  const pendingDraw = state.pending_draw;
+  let resultMessage = "";
+  if (pendingDraw?.reason === "general_market") {
+    resultMessage = `General market: draw 1 card (${pendingDraw.remaining} remaining).`;
+  } else if (pendingDraw) {
+    const penalty = pendingDraw.reason === "pick_2" ? "2" : "3";
+    resultMessage = `Pick ${penalty}: draw ${pendingDraw.remaining} card${pendingDraw.remaining === 1 ? "" : "s"}.`;
+  } else if (state.last_result === "general_market_pending") {
+    resultMessage = "General market: opponents draw one card each.";
+  } else if (state.last_result === "general_market_empty") {
+    resultMessage = "General market: no cards were available.";
+  } else if (state.last_result === "penalty_card_drawn") {
+    resultMessage = "Penalty card drawn.";
+  } else if (state.last_result === "penalty_draw_complete") {
+    resultMessage = "Penalty draws complete.";
+  } else if (state.last_result === "penalty_draw_unavailable") {
+    resultMessage = "No cards were available for the penalty.";
+  } else if (state.last_result === "held") {
+    resultMessage = "Next player held.";
+  } else if (state.last_result === "suspended") {
+    resultMessage = "Next player skipped.";
+  } else if (state.last_result === "drew_card") {
+    resultMessage = "Card drawn.";
+  }
 
   return (
     <div className="whot-layout">
@@ -4290,11 +4303,17 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
               {canDraw && (
                 <ActionButton
                   className="btn whot-draw-button"
-                  aria-label="Draw a card"
+                  aria-label={pendingDraw
+                    ? `Draw penalty card, ${pendingDraw.remaining} remaining`
+                    : "Draw a card"}
                   onClick={onDraw}
                   disabled={actionPending}
                 >
-                  {actionPending ? "Drawing..." : "Draw card"}
+                  {actionPending
+                    ? "Drawing..."
+                    : pendingDraw
+                      ? `Draw penalty card (${pendingDraw.remaining} left)`
+                      : "Draw card"}
                 </ActionButton>
               )}
             </div>

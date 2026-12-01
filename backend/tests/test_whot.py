@@ -35,8 +35,10 @@ class WhotEngineTests(unittest.TestCase):
             len(game["draw_pile"])
             + sum(len(player["hand"]) for player in game["players"])
             + 1,
-            75,
+            73,
         )
+        self.assertNotIn("star-10", {card["id"] for card in whot.build_deck()})
+        self.assertNotIn("star-14", {card["id"] for card in whot.build_deck()})
 
     def test_legal_moves_match_suit_number_or_whot(self):
         game = state(
@@ -93,7 +95,7 @@ class WhotEngineTests(unittest.TestCase):
 
         self.assertEqual(updated["turn_user_id"], 1)
 
-    def test_pick_cards_penalty_draws_and_skips_the_next_player(self):
+    def test_pick_cards_require_target_to_draw_each_penalty_card(self):
         for number, penalty in ((2, 2), (5, 3)):
             with self.subTest(number=number):
                 draw_pile = [card("square", value) for value in range(1, penalty + 1)]
@@ -109,11 +111,23 @@ class WhotEngineTests(unittest.TestCase):
 
                 updated = whot.play_card(game, 1, f"circle-{number}")
 
-                self.assertEqual(len(updated["players"][1]["hand"]), 1 + penalty)
-                self.assertEqual(updated["turn_user_id"], 3)
-                self.assertEqual(updated["last_result"], f"drew_{penalty}_and_skipped")
+                self.assertEqual(len(updated["players"][1]["hand"]), 1)
+                self.assertEqual(updated["turn_user_id"], 2)
+                self.assertEqual(updated["pending_draw"]["targets"][0]["remaining"], penalty)
+                self.assertEqual(whot.pending_draw_for(updated, 2)["remaining"], penalty)
+                self.assertEqual(whot.legal_moves(updated, 2), [])
 
-    def test_general_market_gives_each_opponent_a_card_and_keeps_the_turn(self):
+                for remaining in range(penalty, 0, -1):
+                    updated = whot.draw_card(updated, 2)
+                    self.assertEqual(len(updated["players"][1]["hand"]), 1 + penalty - remaining + 1)
+                    if remaining > 1:
+                        self.assertEqual(updated["turn_user_id"], 2)
+                        self.assertEqual(whot.pending_draw_for(updated, 2)["remaining"], remaining - 1)
+                    else:
+                        self.assertEqual(updated["turn_user_id"], 3)
+                        self.assertIsNone(updated["pending_draw"])
+
+    def test_general_market_lets_each_opponent_draw_manually_then_returns_turn(self):
         game = state(
             [
                 [card("circle", 14), card("square", 9)],
@@ -126,10 +140,38 @@ class WhotEngineTests(unittest.TestCase):
 
         updated = whot.play_card(game, 1, "circle-14")
 
-        self.assertEqual([len(player["hand"]) for player in updated["players"]], [1, 2, 2])
-        self.assertEqual(updated["turn_user_id"], 1)
-        self.assertEqual(updated["last_result"], "general_market")
+        self.assertEqual([len(player["hand"]) for player in updated["players"]], [1, 1, 1])
+        self.assertEqual(updated["turn_user_id"], 2)
+        self.assertEqual(updated["last_result"], "general_market_pending")
 
+        updated = whot.draw_card(updated, 2)
+        self.assertEqual(updated["turn_user_id"], 3)
+        self.assertEqual(len(updated["players"][1]["hand"]), 2)
+        self.assertEqual(len(updated["players"][2]["hand"]), 1)
+
+        updated = whot.draw_card(updated, 3)
+        self.assertEqual(updated["turn_user_id"], 1)
+        self.assertIsNone(updated["pending_draw"])
+        self.assertEqual([len(player["hand"]) for player in updated["players"]], [1, 2, 2])
+
+    def test_computer_pick_penalty_waits_for_human_to_draw(self):
+        game = whot.initial_state([1, 2])
+        game["players"][0]["hand"] = [card("triangle", 9)]
+        game["players"][1]["hand"] = [card("circle", 2), card("square", 9)]
+        game["discard_pile"] = [card("circle", 3)]
+        game["current_suit"] = "circle"
+        game["draw_pile"] = [card("square", number) for number in range(1, 6)]
+        game["turn_user_id"] = 2
+
+        updated = whot.play_card(game, 2, "circle-2")
+
+        self.assertEqual(len(updated["players"][0]["hand"]), 1)
+        self.assertEqual(updated["turn_user_id"], 1)
+        self.assertEqual(whot.pending_draw_for(updated, 1), {"reason": "pick_2", "remaining": 2})
+
+        updated = whot.draw_card(updated, 1)
+        self.assertEqual(len(updated["players"][0]["hand"]), 2)
+        self.assertEqual(whot.pending_draw_for(updated, 1), {"reason": "pick_2", "remaining": 1})
     def test_draw_is_available_with_a_legal_play_and_passes_after_drawing(self):
         game = state(
             [[card("circle", 9)], [card("square", 7)]],

@@ -11,6 +11,7 @@ def build_deck() -> list[dict[str, Any]]:
         {"id": f"{suit}-{number}", "suit": suit, "number": number}
         for suit in SUITS
         for number in range(1, 15)
+        if not (suit == "star" and number in (10, 14))
     ]
     cards.extend(
         {"id": f"whot-{copy}", "suit": None, "number": 20}
@@ -50,11 +51,14 @@ def initial_state(
         "status": "active",
         "winner_user_id": None,
         "last_result": None,
+        "pending_draw": None,
     }
 
 
 def legal_moves(state: dict[str, Any], player_id: int) -> list[str]:
     if state["status"] != "active" or state["turn_user_id"] != player_id:
+        return []
+    if state.get("pending_draw"):
         return []
     player = _player(state, player_id)
     if player is None:
@@ -123,14 +127,35 @@ def play_card(
     elif played_card["number"] in (2, 5):
         penalty = 2 if played_card["number"] == 2 else 3
         next_player_id = _next_player_id(result, player_id)
-        drawn = _draw_cards(result, next_player_id, penalty)
-        _advance_turn(result, player_id, steps=2)
-        result["last_result"] = f"drew_{drawn}_and_skipped"
+        count = min(penalty, _available_draw_count(result))
+        if count:
+            result["pending_draw"] = {
+                "source_user_id": player_id,
+                "resume_turn_user_id": _next_player_id(result, next_player_id),
+                "reason": f"pick_{penalty}",
+                "targets": [{"user_id": next_player_id, "remaining": count}],
+            }
+            result["turn_user_id"] = next_player_id
+            result["last_result"] = f"pick_{penalty}_pending"
+        else:
+            _advance_turn(result, next_player_id)
+            result["last_result"] = "penalty_draw_unavailable"
     elif played_card["number"] == 14:
-        for other_player in result["players"]:
-            if other_player["user_id"] != player_id:
-                _draw_cards(result, other_player["user_id"], 1)
-        result["last_result"] = "general_market"
+        targets = [
+            {"user_id": target_id, "remaining": 1}
+            for target_id in _next_player_ids(result, player_id)
+        ][: _available_draw_count(result)]
+        if targets:
+            result["pending_draw"] = {
+                "source_user_id": player_id,
+                "resume_turn_user_id": player_id,
+                "reason": "general_market",
+                "targets": targets,
+            }
+            result["turn_user_id"] = targets[0]["user_id"]
+            result["last_result"] = "general_market_pending"
+        else:
+            result["last_result"] = "general_market_empty"
     else:
         _advance_turn(result, player_id)
     return result
@@ -153,23 +178,50 @@ def draw_card(state: dict[str, Any], player_id: int) -> dict[str, Any]:
     if card is None:
         raise ValueError("There are no cards left to draw")
     result_player["hand"].append(card)
-    result["last_result"] = "drew_card"
-    _advance_turn(result, player_id)
+    pending = result.get("pending_draw")
+    if pending:
+        target = pending["targets"][0]
+        target["remaining"] -= 1
+        if target["remaining"] == 0:
+            pending["targets"].pop(0)
+        if pending["targets"]:
+            result["turn_user_id"] = pending["targets"][0]["user_id"]
+            result["last_result"] = "penalty_card_drawn"
+        else:
+            result["turn_user_id"] = pending["resume_turn_user_id"]
+            result["pending_draw"] = None
+            result["last_result"] = "penalty_draw_complete"
+    else:
+        result["last_result"] = "drew_card"
+        _advance_turn(result, player_id)
     return result
 
 
-def _draw_cards(state: dict[str, Any], player_id: int, count: int) -> int:
-    player = _player(state, player_id)
-    if player is None:
-        return 0
-    drawn = 0
-    for _ in range(count):
-        card = _take_card(state)
-        if card is None:
-            break
-        player["hand"].append(card)
-        drawn += 1
-    return drawn
+def pending_draw_for(state: dict[str, Any], player_id: int) -> dict[str, Any] | None:
+    pending = state.get("pending_draw")
+    if not pending or state["turn_user_id"] != player_id:
+        return None
+    target = pending["targets"][0]
+    if target["user_id"] != player_id:
+        return None
+    return {"reason": pending["reason"], "remaining": target["remaining"]}
+
+
+def _available_draw_count(state: dict[str, Any]) -> int:
+    return len(state["draw_pile"]) + max(0, len(state["discard_pile"]) - 1)
+
+
+def _next_player_ids(state: dict[str, Any], current_player_id: int) -> list[int]:
+    current_index = next(
+        index
+        for index, player in enumerate(state["players"])
+        if player["user_id"] == current_player_id
+    )
+    player_count = len(state["players"])
+    return [
+        state["players"][(current_index + step) % player_count]["user_id"]
+        for step in range(1, player_count)
+    ]
 
 
 def _take_card(state: dict[str, Any]) -> dict[str, Any] | None:
@@ -192,12 +244,7 @@ def _player(state: dict[str, Any], player_id: int) -> dict[str, Any] | None:
 
 
 def _next_player_id(state: dict[str, Any], current_player_id: int) -> int:
-    current_index = next(
-        index
-        for index, player in enumerate(state["players"])
-        if player["user_id"] == current_player_id
-    )
-    return state["players"][(current_index + 1) % len(state["players"])]["user_id"]
+    return _next_player_ids(state, current_player_id)[0]
 
 
 def _advance_turn(
