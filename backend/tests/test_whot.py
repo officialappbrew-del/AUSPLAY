@@ -35,7 +35,7 @@ class WhotEngineTests(unittest.TestCase):
             len(game["draw_pile"])
             + sum(len(player["hand"]) for player in game["players"])
             + 1,
-            55,
+            52,
         )
         deck = whot.build_deck()
         card_ids = {card["id"] for card in deck}
@@ -44,6 +44,7 @@ class WhotEngineTests(unittest.TestCase):
         self.assertFalse(any(card["number"] in (6, 9) for card in deck))
         self.assertNotIn("square-4", card_ids)
         self.assertNotIn("cross-4", card_ids)
+        self.assertNotIn("square-7", card_ids)
         self.assertEqual(
             {card["suit"] for card in deck if card["number"] == 8},
             {"circle", "triangle", "star"},
@@ -51,6 +52,10 @@ class WhotEngineTests(unittest.TestCase):
         self.assertEqual(
             {card["number"] for card in deck if card["suit"] == "star"},
             {1, 2, 3, 5, 7, 8},
+        )
+        self.assertEqual(
+            {card["suit"] for card in deck if card["number"] == 12},
+            {"circle", "triangle"},
         )
 
     def test_legal_moves_match_suit_number_or_whot(self):

@@ -13,7 +13,9 @@ def build_deck() -> list[dict[str, Any]]:
         for number in range(1, 15)
         if number not in (6, 9)
         and not (number == 8 and suit not in ("circle", "triangle", "star"))
-        and not (number == 4 and suit in ("square", "cross"))
+        and not (number in (4, 7) and suit == "square")
+        and not (number == 4 and suit == "cross")
+        and not (number == 12 and suit not in ("circle", "triangle"))
         and not (suit == "star" and number not in (1, 2, 3, 5, 7, 8))
     ]
     cards.extend(
