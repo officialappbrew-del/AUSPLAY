@@ -215,6 +215,84 @@ class SnookerRoomTests(unittest.TestCase):
 
         self.assertEqual(error.exception.status_code, 403)
 
+    def test_legacy_active_room_can_be_explicitly_restarted_as_table_match(self):
+        with self.session_factory() as db:
+            player_a = db.get(models.User, self.player_ids[0])
+            room = models.PracticeRoom(
+                game_id="snooker",
+                name="Older Snooker room",
+                host_user_id=player_a.id,
+                max_players=2,
+            )
+            db.add(room)
+            db.flush()
+            db.add_all([
+                models.PracticeRoomSeat(room_id=room.id, user_id=self.player_ids[0], seat_number=1),
+                models.PracticeRoomSeat(room_id=room.id, user_id=self.player_ids[1], seat_number=2),
+            ])
+            old_state = snooker.initial_state(self.player_ids[:2])
+            old_state = snooker.submit_frame_score(old_state, self.player_ids[0], 24)
+            game = models.SnookerGame(room_id=room.id, state=old_state)
+            db.add(game)
+            db.flush()
+            db.add(
+                models.SnookerGameEvent(
+                    game_id=game.id,
+                    sequence=0,
+                    actor_user_id=None,
+                    event_type="game_started",
+                    payload={"game_id": "snooker"},
+                    state=old_state,
+                )
+            )
+            db.commit()
+            response = asyncio.run(
+                main.start_snooker_table_match(room.id, player_a, db)
+            )
+            events = db.scalars(
+                select(models.SnookerGameEvent)
+                .where(models.SnookerGameEvent.game_id == game.id)
+                .order_by(models.SnookerGameEvent.sequence)
+            ).all()
+
+        self.assertEqual(response["version"], 1)
+        self.assertEqual(response["state"]["mode"], "table")
+        self.assertEqual(response["state"]["players"][0]["scores"], [None, None, None])
+        self.assertEqual(
+            [event.event_type for event in events],
+            ["game_started", "table_match_started"],
+        )
+
+    def test_staked_legacy_match_cannot_be_restarted(self):
+        with self.session_factory() as db:
+            player_a = db.get(models.User, self.player_ids[0])
+            room = models.PracticeRoom(
+                game_id="snooker",
+                name="Staked Snooker room",
+                host_user_id=player_a.id,
+                max_players=2,
+                stake_kobo=100,
+            )
+            db.add(room)
+            db.flush()
+            db.add_all([
+                models.PracticeRoomSeat(room_id=room.id, user_id=self.player_ids[0], seat_number=1),
+                models.PracticeRoomSeat(room_id=room.id, user_id=self.player_ids[1], seat_number=2),
+            ])
+            db.add(
+                models.SnookerGame(
+                    room_id=room.id,
+                    state=snooker.initial_state(self.player_ids[:2]),
+                )
+            )
+            db.commit()
+            with self.assertRaises(HTTPException) as error:
+                asyncio.run(
+                    main.start_snooker_table_match(room.id, player_a, db)
+                )
+
+        self.assertEqual(error.exception.status_code, 409)
+
 
 if __name__ == "__main__":
     unittest.main()

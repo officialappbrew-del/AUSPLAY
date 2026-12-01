@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
-from app import main, models, solo_games, whot
+from app import main, models, snooker, solo_games, whot
 class SoloGamesTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
@@ -69,6 +69,9 @@ class SoloGamesTests(unittest.TestCase):
                     current["session"]["solo_session_id"],
                     result["session"]["solo_session_id"],
                 )
+                if game_id == "snooker":
+                    self.assertEqual(result["session"]["state"]["mode"], "table")
+                    self.assertEqual(len(result["session"]["state"]["balls"]), 22)
 
     def test_selected_difficulty_is_persisted_and_returned(self):
         with self.session_factory() as db:
@@ -171,22 +174,34 @@ class SoloGamesTests(unittest.TestCase):
                 if team["user_id"] != self.user_id
             )
 
-            snooker_started = self._start(db, "snooker")
-            snooker_result = self._action(
-                db,
-                "snooker",
-                snooker_started["session"],
-                {"action": "score", "value": 155},
-            )
-            snooker_computer = next(
-                player
-                for player in snooker_result["session"]["state"]["players"]
-                if player["user_id"] != self.user_id
-            )
-
         self.assertIsInstance(golf_computer["scores"][0], int)
         self.assertIsInstance(polo_computer["goals"][0], int)
-        self.assertIsInstance(snooker_computer["scores"][0], int)
+
+    def test_solo_snooker_table_shot_is_applied_and_computer_replies(self):
+        with self.session_factory() as db:
+            started = self._start(db, "snooker")
+            result = self._action(
+                db,
+                "snooker",
+                started["session"],
+                {"action": "shot", "angle": 0, "power": 0.1},
+            )
+        state = result["session"]["state"]
+        self.assertEqual(state["mode"], "table")
+        self.assertEqual(state["last_shot"]["player_id"], -self.user_id)
+        self.assertTrue(result["session"]["viewer"]["is_turn"])
+
+    def test_legacy_solo_snooker_scorecards_remain_supported(self):
+        state = snooker.initial_state([self.user_id, -self.user_id])
+        state = solo_games.apply_player_action(
+            "snooker",
+            state,
+            self.user_id,
+            1,
+            {"action": "score", "value": 80},
+        )
+        self.assertNotIn("mode", state)
+        self.assertEqual(state["players"][0]["scores"][0], 80)
 
     def test_winning_unlocks_next_level_only_for_that_game(self):
         with self.session_factory() as db:

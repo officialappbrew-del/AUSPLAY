@@ -1,3 +1,4 @@
+from math import atan2
 from secrets import choice, randbelow
 from typing import Any
 
@@ -42,7 +43,7 @@ def initial_state(game_id: str, user_id: int) -> dict[str, Any]:
     if game_id == "polo":
         return polo.initial_state([user_id, computer_id])
     if game_id == "snooker":
-        return snooker.initial_state([user_id, computer_id])
+        return snooker.initial_match_state([user_id, computer_id])
     if game_id == "whot":
         return whot.initial_state([user_id, computer_id])
     raise ValueError("Solo play is not available for this game")
@@ -112,6 +113,33 @@ def apply_player_action(
         else:
             raise ValueError("Play a legal card or draw")
         return _play_whot_computer_turns(result, computer_id, computer_level)
+
+    if game_id == "snooker":
+        if action_type == "shot":
+            angle = action.get("angle")
+            power = action.get("power")
+            if (
+                isinstance(angle, bool)
+                or not isinstance(angle, (int, float))
+                or isinstance(power, bool)
+                or not isinstance(power, (int, float))
+            ):
+                raise ValueError("Aim and choose a valid shot power")
+            result = snooker.take_shot(
+                state,
+                user_id,
+                float(angle),
+                float(power),
+                action.get("cue_x"),
+                action.get("cue_y"),
+            )
+            for _ in range(8):
+                if result["status"] != "active" or result["turn_user_id"] != computer_id:
+                    break
+                result = _computer_snooker_shot(result, computer_id, computer_level)
+            return result
+        if state.get("mode") == "table":
+            raise ValueError("Take a shot on the Snooker table")
 
     value = action.get("value")
     if action_type != "score" or type(value) is not int:
@@ -274,6 +302,53 @@ def _computer_polo_goals(level: int) -> int:
 def _computer_snooker_break(level: int) -> int:
     expected_break = 5 + round(level * 0.9)
     return min(155, max(0, expected_break + randbelow(61) - 30))
+
+
+def _computer_snooker_shot(state: dict[str, Any], computer_id: int, level: int) -> dict[str, Any]:
+    cue = next(ball for ball in state["balls"] if ball["id"] == "cue")
+    target = state["ball_on"]
+    target_balls = [
+        ball
+        for ball in state["balls"]
+        if ball["color"] != "cue"
+        and (
+            ball["color"] == "red" if target == "red"
+            else ball["color"] in snooker.COLOR_SPOTS if target == "any_color"
+            else ball["color"] == target
+        )
+    ]
+    if not target_balls:
+        angle = randbelow(6283) / 1000 - 3.1415
+        return snooker.take_shot(state, computer_id, angle, 0.4)
+
+    nearest = min(
+        target_balls,
+        key=lambda ball: (ball["x"] - cue["x"]) ** 2 + (ball["y"] - cue["y"]) ** 2,
+    )
+    base_angle = atan2(
+        nearest["y"] - cue["y"],
+        nearest["x"] - cue["x"],
+    )
+    spread = 0.04 + (MAX_LEVEL - level) / MAX_LEVEL * 0.14
+    candidates = []
+    for offset in (-spread, 0, spread):
+        angle = base_angle + offset
+        result = snooker.take_shot(state, computer_id, angle, 0.55)
+        computer_score = next(
+            player["score"] for player in result["players"]
+            if player["user_id"] == computer_id
+        )
+        human_score = next(
+            player["score"] for player in result["players"]
+            if player["user_id"] != computer_id
+        )
+        shot = result["last_shot"] or {}
+        value = (computer_score - human_score) * 10
+        value += 1 if result["turn_user_id"] == computer_id else 0
+        value += len(shot.get("potted", []))
+        candidates.append((value, result))
+    best_value = max(value for value, _ in candidates)
+    return choice([result for value, result in candidates if value == best_value])
 
 
 def _choose_chess_move(state: dict[str, Any], level: int, difficulty: str) -> str:

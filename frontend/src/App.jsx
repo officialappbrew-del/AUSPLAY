@@ -4155,6 +4155,12 @@ function SnookerTable({ game, onTakeShot, actionPending }) {
   const [cuePlacement, setCuePlacement] = useState(null);
   const [cuePlaced, setCuePlaced] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [shotMotion, setShotMotion] = useState(null);
+  const [animatedCuePosition, setAnimatedCuePosition] = useState(null);
+  const [shotAnimationFinished, setShotAnimationFinished] = useState(false);
+  const [shotResultReceived, setShotResultReceived] = useState(false);
+  const [shotRequestStarted, setShotRequestStarted] = useState(false);
+  const shotResultReceivedAt = useRef(null);
   const currentPlayer = state.players.find(
     (player) => player.user_id === state.turn_user_id,
   );
@@ -4180,7 +4186,69 @@ function SnookerTable({ game, onTakeShot, actionPending }) {
     setCuePlacement(null);
     setCuePlaced(false);
     setDragging(false);
-  }, [game.version]);
+    if (shotMotion && game.version !== shotMotion.version) {
+      shotResultReceivedAt.current = performance.now();
+      setShotResultReceived(true);
+    }
+  }, [game.version, shotMotion]);
+
+  useEffect(() => {
+    if (!shotMotion) return undefined;
+    let animationFrame;
+    const animateCue = (timestamp) => {
+      const elapsed = timestamp - shotMotion.startedAt;
+      const rawProgress = Math.min(1, Math.max(0, elapsed / shotMotion.duration));
+      const contactGate = 0.88;
+      let progress = Math.min(rawProgress, contactGate);
+      if (shotResultReceivedAt.current !== null && rawProgress >= contactGate) {
+        const releaseAt = Math.max(
+          shotMotion.startedAt + shotMotion.duration * contactGate,
+          shotResultReceivedAt.current,
+        );
+        const approachProgress = Math.min(
+          1,
+          Math.max(0, (timestamp - releaseAt) / (shotMotion.duration * (1 - contactGate))),
+        );
+        progress = contactGate + approachProgress * (1 - contactGate);
+      }
+      const easedProgress = 1 - ((1 - progress) ** 2);
+      setAnimatedCuePosition({
+        x: shotMotion.startX + shotMotion.directionX * shotMotion.distance * easedProgress,
+        y: shotMotion.startY + shotMotion.directionY * shotMotion.distance * easedProgress,
+      });
+      if (progress < 1) {
+        animationFrame = requestAnimationFrame(animateCue);
+      } else {
+        setShotAnimationFinished(true);
+      }
+    };
+    animationFrame = requestAnimationFrame(animateCue);
+    return () => cancelAnimationFrame(animationFrame);
+  }, [shotMotion]);
+
+  useEffect(() => {
+    if (actionPending && shotMotion) {
+      setShotRequestStarted(true);
+    }
+    if (
+      shotResultReceived && shotAnimationFinished
+      || shotRequestStarted && !actionPending && shotMotion
+        && game.version === shotMotion.version
+    ) {
+      setShotMotion(null);
+      setAnimatedCuePosition(null);
+      setShotAnimationFinished(false);
+      setShotResultReceived(false);
+      setShotRequestStarted(false);
+    }
+  }, [
+    actionPending,
+    game.version,
+    shotAnimationFinished,
+    shotMotion,
+    shotRequestStarted,
+    shotResultReceived,
+  ]);
 
   function getPoint(event) {
     const bounds = tableRef.current?.getBoundingClientRect();
@@ -4225,6 +4293,39 @@ function SnookerTable({ game, onTakeShot, actionPending }) {
     const angle = Math.atan2(point.y - cueY, point.x - cueX);
     if (Math.hypot(point.x - cueX, point.y - cueY) < 18) return;
     setAimPoint(null);
+    const directionX = Math.cos(angle);
+    const directionY = Math.sin(angle);
+    const cueBall = state.balls.find((ball) => ball.id === "cue");
+    const ballRadius = cueBall?.radius ?? 12.5;
+    let travelDistance = 650;
+    state.balls.forEach((ball) => {
+      if (ball.id === "cue") return;
+      const dx = ball.x - cueX;
+      const dy = ball.y - cueY;
+      const alongPath = dx * directionX + dy * directionY;
+      const acrossPath = Math.abs(dx * directionY - dy * directionX);
+      const combinedRadius = ballRadius + ball.radius;
+      if (alongPath <= 0 || acrossPath >= combinedRadius) return;
+      const distance = alongPath - Math.sqrt(
+        combinedRadius ** 2 - acrossPath ** 2,
+      );
+      if (distance > 0) travelDistance = Math.min(travelDistance, distance);
+    });
+    setAnimatedCuePosition({ x: cueX, y: cueY });
+    setShotAnimationFinished(false);
+    setShotResultReceived(false);
+    setShotRequestStarted(false);
+    shotResultReceivedAt.current = null;
+    setShotMotion({
+      version: game.version,
+      startX: cueX,
+      startY: cueY,
+      directionX,
+      directionY,
+      distance: travelDistance,
+      duration: 1600 + power * 600,
+      startedAt: performance.now(),
+    });
     onTakeShot({
       angle,
       power,
@@ -4273,11 +4374,12 @@ function SnookerTable({ game, onTakeShot, actionPending }) {
           onPointerUp={handlePointerUp}
           onPointerCancel={() => setDragging(false)}
         >
-          <rect x="14" y="12" width="1172" height="576" rx="36" fill="#50321e" />
-          <rect x="48" y="32" width="1104" height="536" rx="26" fill="#153d2b" stroke="#9a6d3e" strokeWidth="13" />
-          <rect x="70" y="60" width="1060" height="480" fill="#166a43" />
-          <line x1="250" y1="60" x2="250" y2="540" stroke="#d9e8d322" strokeWidth="2" />
-          <path d="M250 215 A85 85 0 0 0 250 385" fill="none" stroke="#d9e8d355" strokeWidth="2" />
+          <rect x="12" y="12" width="1176" height="576" rx="20" fill="#5c3a21" stroke="#321d10" strokeWidth="8" />
+          <rect x="30" y="30" width="1140" height="540" rx="12" fill="#8b5a31" stroke="#382110" strokeWidth="8" />
+          <rect x="50" y="50" width="1100" height="500" rx="5" fill="#0b6623" stroke="#183d20" strokeWidth="8" />
+          <rect x="70" y="60" width="1060" height="480" fill="#0b6623" />
+          <line x1="250" y1="60" x2="250" y2="540" stroke="#e5f1dd88" strokeWidth="2" />
+          <path d="M250 215 A85 85 0 0 0 250 385" fill="none" stroke="#e5f1dd99" strokeWidth="2" />
           {pocketPositions.map(([x, y]) => (
             <circle key={`${x}-${y}`} cx={x} cy={y} r="23" fill="#101315" stroke="#090b0c" strokeWidth="5" />
           ))}
@@ -4295,23 +4397,33 @@ function SnookerTable({ game, onTakeShot, actionPending }) {
           )}
           {state.balls.map((ball) => {
             const isCue = ball.id === "cue";
-            const x = isCue ? cueX : ball.x;
-            const y = isCue ? cueY : ball.y;
+            const x = isCue
+              ? animatedCuePosition?.x ?? cueX
+              : ball.x;
+            const y = isCue
+              ? animatedCuePosition?.y ?? cueY
+              : ball.y;
             return (
               <g key={ball.id} pointerEvents="none">
+                <circle
+                  cx={x + 1.5}
+                  cy={y + 2}
+                  r={ball.radius + 1}
+                  fill="#07120b66"
+                />
                 <circle
                   cx={x}
                   cy={y}
                   r={ball.radius}
                   fill={ballColors[ball.color]}
-                  stroke={ball.color === "cue" ? "#d6d6d6" : "#101315"}
-                  strokeWidth="1.5"
+                  stroke={ball.color === "cue" ? "#f5f5f5" : "#101315"}
+                  strokeWidth="1"
                 />
                 <circle
                   cx={x - 3.5}
                   cy={y - 4}
-                  r="2.2"
-                  fill="#ffffff85"
+                  r="3"
+                  fill="#ffffff70"
                 />
               </g>
             );
@@ -4385,7 +4497,7 @@ function SnookerTable({ game, onTakeShot, actionPending }) {
   );
 }
 
-function SnookerScorecard({ game, onSubmitScore, actionPending }) {
+function SnookerScorecard({ game, onSubmitScore, onStartTableMatch, actionPending }) {
   const { state, players, viewer } = game;
   const [breakPoints, setBreakPoints] = useState(0);
   const currentPlayer = state.players.find(
@@ -4485,6 +4597,19 @@ function SnookerScorecard({ game, onSubmitScore, actionPending }) {
               {actionPending ? "Submitting..." : "Submit frame score"}
             </ActionButton>
           </form>
+        )}
+        {onStartTableMatch && state.status === "active" && (
+          <div className="snooker-legacy-upgrade">
+            <p>This saved match still uses the old scorecard. Start a fresh table match to play with shots.</p>
+            <ActionButton
+              className="btn-secondary"
+              onClick={onStartTableMatch}
+              loading={actionPending}
+              disabled={actionPending}
+            >
+              Start table game
+            </ActionButton>
+          </div>
         )}
       </div>
     </div>
@@ -5405,6 +5530,7 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
     game,
     actionPending: pending,
     onSubmitScore: (value) => void submitAction({ action: "score", value }),
+    onStartTableMatch: game?.state?.mode !== "table" ? requestNewGame : undefined,
   };
   const playerWon = Boolean(
     game?.status === "finished"
@@ -5539,6 +5665,12 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
                 chosen_suit: chosenSuit,
               })}
               onDraw={() => void submitAction({ action: "draw" })}
+              actionPending={pending}
+            />
+          ) : gameId === "snooker" && game.state.mode === "table" ? (
+            <SnookerTable
+              game={game}
+              onTakeShot={(shot) => void submitAction({ action: "shot", ...shot })}
               actionPending={pending}
             />
           ) : gameId === "golf" ? (
@@ -7146,6 +7278,25 @@ function HomeApp() {
     }
   }
 
+  async function startSnookerTableMatch() {
+    if (!activeGame) return;
+    if (!window.confirm(
+      "Start a new table-based Snooker match in this room? The current scorecard match will end, but its event history will be retained.",
+    )) return;
+    setGameActionPending(true);
+    setNotice("");
+    try {
+      setActiveGame(await api.startSnookerTableMatch(
+        session.token,
+        activeGame.room_id,
+      ));
+    } catch (err) {
+      setNotice(err.message);
+    } finally {
+      setGameActionPending(false);
+    }
+  }
+
   async function playWhotCard(cardId, chosenSuit) {
     setGameActionPending(true);
     setNotice("");
@@ -8133,6 +8284,7 @@ function HomeApp() {
               <SnookerScorecard
                 game={activeGame}
                 onSubmitScore={submitSnookerFrameScore}
+                onStartTableMatch={startSnookerTableMatch}
                 actionPending={gameActionPending}
               />
             )
@@ -8302,13 +8454,8 @@ function HomeApp() {
       )}
 
       <footer>
-        AusPlay by Aus Tech Limited · Adults 18+ only. This MVP offers free practice rooms only;
-        Chess uses standard server-validated rules. Draughts men move forward and capture in either
-        direction; kings slide any distance diagonally, and captures are mandatory. Golf is a self-reported
-        nine-hole scorecard match. Ludo uses
-        server-rolled dice, exact finishing rolls, and safe squares. Polo uses a self-reported
-        four-chukka scorecard; Snooker uses simulated shots and scoring. Whot uses a simple documented
-        baseline ruleset. Real-money play, deposits, and prizes are not available.
+        AusPlay is developed by appBrew for Aus Tech Limited · Adults 18+ only. Games are for entertainment only. No real-money gambling, betting, or wagering is offered.
+         All games use eal-money play, deposits, and prizes are not available.
       </footer>
     </div>
   );

@@ -319,13 +319,17 @@ class SoloGameStart(BaseModel):
 
 
 class SoloGameAction(BaseModel):
-    action: Literal["move", "roll", "token", "play_card", "draw", "score"]
+    action: Literal["move", "roll", "token", "play_card", "draw", "score", "shot"]
     uci: str | None = Field(default=None, min_length=4, max_length=5)
     token_index: int | None = Field(default=None, ge=0, le=3)
     die_index: int | None = Field(default=None, ge=0, le=1)
     card_id: str | None = Field(default=None, min_length=1, max_length=20)
     chosen_suit: str | None = None
     value: int | None = Field(default=None, ge=0, le=155)
+    angle: float | None = Field(default=None, ge=-3.141593, le=3.141593)
+    power: float | None = Field(default=None, ge=0.05, le=1)
+    cue_x: float | None = Field(default=None, ge=82.5, le=250)
+    cue_y: float | None = Field(default=None, ge=112.5, le=487.5)
 
 
 class LudoTokenMove(BaseModel):
@@ -4283,6 +4287,64 @@ async def submit_snooker_shot(
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(409, "The match changed; refresh and try your shot again") from exc
+    db.refresh(game)
+    response = _snooker_game_response(game, user, db)
+    await room_updates.publish(room_id, game.version)
+    return response
+
+
+@app.post("/rooms/{room_id}/snooker/start-table")
+async def start_snooker_table_match(
+    room_id: int,
+    user: models.User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    game = _get_snooker_game(db, room_id, user.id)
+    if game.status != "active":
+        raise HTTPException(409, "Only an active match can be restarted as a table game")
+    if game.state.get("mode") == "table":
+        raise HTTPException(409, "This match already uses the Snooker table")
+    room = db.get(models.PracticeRoom, room_id)
+    if room is not None and room.stake_kobo > 0:
+        raise HTTPException(409, "A staked match cannot be restarted")
+
+    player_ids = [player["user_id"] for player in game.state["players"]]
+    new_state = snooker.initial_match_state(player_ids)
+    _stamp_turn_started_at(game.state, new_state, game.created_at)
+    new_version = game.version + 1
+    updated = db.execute(
+        update(models.SnookerGame)
+        .where(
+            models.SnookerGame.id == game.id,
+            models.SnookerGame.version == game.version,
+        )
+        .values(
+            state=new_state,
+            status=new_state["status"],
+            version=new_version,
+            updated_at=models.now(),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if updated.rowcount != 1:
+        db.rollback()
+        raise HTTPException(409, "The match changed; refresh before starting the table")
+
+    db.add(
+        models.SnookerGameEvent(
+            game_id=game.id,
+            sequence=new_version,
+            actor_user_id=user.id,
+            event_type="table_match_started",
+            payload={"game_id": "snooker", "restarted_from": "scorecard"},
+            state=new_state,
+        )
+    )
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "The match changed; refresh before starting the table") from exc
     db.refresh(game)
     response = _snooker_game_response(game, user, db)
     await room_updates.publish(room_id, game.version)

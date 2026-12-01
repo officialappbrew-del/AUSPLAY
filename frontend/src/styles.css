@@ -502,6 +502,8 @@ textarea { width:100%; min-height:96px; resize:vertical; border-radius:8px; bord
 .snooker-last-shot span { color:var(--muted); font-size:12px; line-height:1.4; }
 .snooker-last-shot.snooker-foul { border-color:var(--danger); background:#ff918710; }
 .snooker-rules-note { margin:0; color:var(--muted); font-size:12px; line-height:1.5; }
+.snooker-legacy-upgrade { display:grid; gap:9px; border-top:1px solid var(--border); padding-top:14px; }
+.snooker-legacy-upgrade p { color:var(--muted); font-size:12px; line-height:1.45; }
 .solo-game-section { scroll-margin-top:16px; }
 .draughts-board { display:grid; grid-template-columns:repeat(8,1fr); width:100%; aspect-ratio:1; border:6px solid #263747; border-radius:8px; overflow:hidden; }
 .chess-board { display:grid; grid-template-columns:repeat(8,1fr); width:100%; aspect-ratio:1; border:6px solid #263747; border-radius:8px; overflow:hidden; }
