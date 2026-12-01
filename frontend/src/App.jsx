@@ -3744,14 +3744,14 @@ function orientBoard180(board, rotated) {
   return rotated ? [...board].reverse().map((row) => [...row].reverse()) : board;
 }
 
-function RotateBoardButton({ rotated, onClick }) {
+function RotateBoardButton({ rotated, onClick, degrees = 180 }) {
   return (
     <ActionButton
       className="game-icon-button board-rotate-button"
       type="button"
-      aria-label="Rotate board 180 degrees"
+      aria-label={`Rotate board ${degrees} degrees`}
       aria-pressed={rotated}
-      title="Rotate board 180°"
+      title={`Rotate board ${degrees}°`}
       onClick={onClick}
     >
       <GameActionIcon action="rotate" />
@@ -5204,6 +5204,7 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
               game={game}
               onTakeShot={(shot) => void submitAction({ action: "shot", ...shot })}
               actionPending={pending}
+              RotateBoardButton={RotateBoardButton}
             />
           ) : gameId === "golf" ? (
             <GolfScorecard {...scorecardProps} />
@@ -7816,6 +7817,7 @@ function HomeApp() {
                 game={activeGame}
                 onTakeShot={takeSnookerShot}
                 actionPending={gameActionPending}
+                RotateBoardButton={RotateBoardButton}
               />
             ) : (
               <SnookerScorecard

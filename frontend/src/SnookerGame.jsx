@@ -17,9 +17,28 @@ const BALL_COLORS = {
   black: "#151a1e",
 };
 
-export function SnookerTable({ game, onTakeShot, actionPending }) {
+function SnookerPlayerBadge({ player, name, position, isCurrent }) {
+  if (!player) return null;
+  return (
+    <div className={`snooker-player-badge ${position}${isCurrent ? " snooker-player-current" : ""}`}>
+      <span>{name}</span>
+      <small>{player.frame_wins} frames</small>
+      <strong>{player.score}</strong>
+    </div>
+  );
+}
+
+export function SnookerTable({
+  game,
+  onTakeShot,
+  actionPending,
+  RotateBoardButton,
+}) {
   const { state, players, viewer } = game;
+  const screenRef = useRef(null);
   const tableRef = useRef(null);
+  const [landscapeError, setLandscapeError] = useState("");
+  const [boardRotated, setBoardRotated] = useState(false);
   const [aimPoint, setAimPoint] = useState(null);
   const [power, setPower] = useState(0.65);
   const [cuePlacement, setCuePlacement] = useState(null);
@@ -32,6 +51,12 @@ export function SnookerTable({ game, onTakeShot, actionPending }) {
   const [shotRequestStarted, setShotRequestStarted] = useState(false);
   const currentPlayer = state.players.find(
     (player) => player.user_id === state.turn_user_id,
+  );
+  const viewerPlayer = state.players.find(
+    (player) => player.user_id === viewer.user_id,
+  );
+  const opponentPlayer = state.players.find(
+    (player) => player.user_id !== viewer.user_id,
   );
   const cue = state.balls.find((ball) => ball.id === "cue");
   const cueX = cuePlacement?.x ?? cue?.x ?? 190;
@@ -49,6 +74,36 @@ export function SnookerTable({ game, onTakeShot, actionPending }) {
         ? "Place the cue ball inside the D."
         : `Your shot · on ${targetName}.`
       : `Waiting for ${players[currentPlayer?.user_id]} · on ${targetName}.`;
+
+  async function enterLandscape() {
+    const gameScreen = screenRef.current;
+    const orientation = window.screen.orientation;
+    if (!gameScreen?.requestFullscreen || typeof orientation?.lock !== "function") {
+    setLandscapeError("Landscape mode is not supported by this browser.");
+    return;
+    }
+
+    try {
+    await gameScreen.requestFullscreen();
+    await orientation.lock("landscape");
+    setLandscapeError("");
+    } catch (error) {
+    let message = error instanceof Error
+      ? error.message
+      : "The browser denied the landscape request.";
+    if (document.fullscreenElement === gameScreen) {
+      try {
+        await document.exitFullscreen();
+      } catch (exitError) {
+        const exitMessage = exitError instanceof Error
+          ? exitError.message
+          : "Fullscreen could not be closed.";
+        message = `${message} ${exitMessage}`;
+      }
+    }
+    setLandscapeError(`Could not switch to landscape: ${message}`);
+    }
+  }
 
   useEffect(() => {
     setAimPoint(null);
@@ -198,10 +253,15 @@ export function SnookerTable({ game, onTakeShot, actionPending }) {
   function getPoint(event) {
     const bounds = tableRef.current?.getBoundingClientRect();
     if (!bounds) return null;
-    return {
-      x: (event.clientX - bounds.left) * (1200 / bounds.width),
-      y: (event.clientY - bounds.top) * (600 / bounds.height),
-    };
+    if (boardRotated) {
+      return {
+        x: (event.clientY - bounds.top) * (1200 / bounds.height),
+        y: (bounds.right - event.clientX) * (600 / bounds.width),
+      };
+    }
+    const x = (event.clientX - bounds.left) * (1200 / bounds.width);
+    const y = (event.clientY - bounds.top) * (600 / bounds.height);
+    return { x, y };
   }
 
   function handlePointerDown(event) {
@@ -263,28 +323,50 @@ export function SnookerTable({ game, onTakeShot, actionPending }) {
   const lastShot = state.last_shot;
 
   return (
-    <div className="snooker-game">
+    <div className="snooker-game" ref={screenRef}>
       <div className="card snooker-table-card">
         <div className="snooker-table-heading">
           <div>
             <h3>Snooker table</h3>
             <p>{status}</p>
           </div>
-          <span className="snooker-frame-tag">
-            Frame {state.current_frame} of {state.frames}
-          </span>
+          <div className="snooker-table-heading-actions">
+            <RotateBoardButton
+              rotated={boardRotated}
+              degrees={90}
+              onClick={() => setBoardRotated((rotated) => !rotated)}
+            />
+            <span className="snooker-frame-tag">
+              Frame {state.current_frame} of {state.frames}
+            </span>
+            <button
+              className="snooker-landscape-button"
+              type="button"
+              onClick={enterLandscape}
+            >
+              Landscape
+            </button>
+          </div>
         </div>
-        <svg
-          ref={tableRef}
-          className={`snooker-table${viewer.is_turn && !isFinished ? " snooker-table-active" : ""}`}
-          viewBox="0 0 1200 600"
-          role="img"
-          aria-label="Snooker table. Drag from the cue ball toward your aim, then release to shoot."
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={() => setDragging(false)}
-        >
+        <SnookerPlayerBadge
+          player={opponentPlayer}
+          name={players[opponentPlayer?.user_id]}
+          position="snooker-player-opponent"
+          isCurrent={opponentPlayer?.user_id === state.turn_user_id && !isFinished}
+        />
+        <div className={`snooker-table-stage${boardRotated ? " rotated" : ""}`}>
+          <svg
+            ref={tableRef}
+            className={`snooker-table${viewer.is_turn && !isFinished ? " snooker-table-active" : ""}${boardRotated ? " rotated" : ""}`}
+            viewBox="0 0 1200 600"
+            preserveAspectRatio="xMidYMid meet"
+            role="img"
+            aria-label="Snooker table. Drag from the cue ball toward your aim, then release to shoot."
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={() => setDragging(false)}
+          >
           <rect x="12" y="12" width="1176" height="576" rx="20" fill="#5c3a21" stroke="#321d10" strokeWidth="8" />
           <rect x="30" y="30" width="1140" height="540" rx="12" fill="#8b5a31" stroke="#382110" strokeWidth="8" />
           <rect x="50" y="50" width="1100" height="500" rx="5" fill="#0b6623" stroke="#183d20" strokeWidth="8" />
@@ -334,32 +416,29 @@ export function SnookerTable({ game, onTakeShot, actionPending }) {
               </g>
             );
           })}
-        </svg>
+          </svg>
+        </div>
+        <SnookerPlayerBadge
+          player={viewerPlayer}
+          name={`${players[viewerPlayer?.user_id]} (you)`}
+          position="snooker-player-viewer"
+          isCurrent={viewer.is_turn && !isFinished}
+        />
         <div className="snooker-table-instructions" aria-live="polite">
           {state.ball_in_hand && !cuePlaced
             ? "Click inside the D to place the cue ball, then drag to aim."
             : viewer.is_turn
-              ? "Drag from the cue ball toward your target and release to shoot."
-              : "The table updates when your opponent takes a shot."}
+              ? "Drag from the cue ball to aim, then release to shoot."
+              : "Waiting for your opponent's shot."}
         </div>
+        {landscapeError && (
+          <p className="snooker-landscape-error" role="alert">
+            {landscapeError}
+          </p>
+        )}
       </div>
       <aside className="card snooker-controls">
-        <h3>Match</h3>
-        <div className="snooker-player-scores">
-          {state.players.map((player) => (
-            <div
-              className={player.user_id === state.turn_user_id && !isFinished ? "snooker-player-current" : ""}
-              key={player.user_id}
-            >
-              <span>
-                {players[player.user_id]}
-                {player.user_id === viewer.user_id ? " (you)" : ""}
-              </span>
-              <strong>{player.score}</strong>
-              <small>{player.frame_wins} frames won</small>
-            </div>
-          ))}
-        </div>
+        <h3>Shot controls</h3>
         <p className="snooker-target">
           {isFinished ? "Match complete" : `Ball on: ${targetName}`}
           {state.reds_remaining > 0 && ` · ${state.reds_remaining} reds left`}
@@ -394,10 +473,13 @@ export function SnookerTable({ game, onTakeShot, actionPending }) {
             </span>
           </div>
         )}
-        <p className="snooker-rules-note">
-          Pot reds and colours in turn; after the reds, clear the colours in order.
-          A foul awards points to your opponent.
-        </p>
+        <details className="snooker-rules-note">
+          <summary>Rules and controls</summary>
+          <p>
+            Pot reds and colours in turn; after the reds, clear the colours in order.
+            A foul awards points to your opponent. Drag from the cue ball to aim and release to shoot.
+          </p>
+        </details>
       </aside>
     </div>
   );
