@@ -4253,7 +4253,7 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
     resultMessage = `General market: draw 1 card (${pendingDraw.remaining} remaining).`;
   } else if (pendingDraw) {
     const penalty = pendingDraw.reason === "pick_2" ? "2" : "3";
-    resultMessage = `Pick ${penalty}: draw ${pendingDraw.remaining} card${pendingDraw.remaining === 1 ? "" : "s"}.`;
+    resultMessage = `Pick ${penalty}: draw all ${pendingDraw.remaining} cards at once.`;
   } else if (state.last_result === "general_market_pending") {
     resultMessage = "General market: opponents draw one card each.";
   } else if (state.last_result === "general_market_empty") {
@@ -4304,7 +4304,9 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
                 <ActionButton
                   className="btn whot-draw-button"
                   aria-label={pendingDraw
-                    ? `Draw penalty card, ${pendingDraw.remaining} remaining`
+                    ? pendingDraw.reason === "general_market"
+                      ? "Draw general market card"
+                      : `Draw all ${pendingDraw.remaining} penalty cards`
                     : "Draw a card"}
                   onClick={onDraw}
                   disabled={actionPending}
@@ -4312,7 +4314,9 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
                   {actionPending
                     ? "Drawing..."
                     : pendingDraw
-                      ? `Draw penalty card (${pendingDraw.remaining} left)`
+                      ? pendingDraw.reason === "general_market"
+                        ? "Draw general market card"
+                        : `Draw all ${pendingDraw.remaining} penalty cards`
                       : "Draw card"}
                 </ActionButton>
               )}

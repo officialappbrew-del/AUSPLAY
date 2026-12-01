@@ -177,8 +177,9 @@ class SoloGamesTests(unittest.TestCase):
         )
 
         result = whot.draw_card(result, self.user_id)
-        self.assertEqual(len(result["players"][0]["hand"]), 2)
-        self.assertEqual(whot.pending_draw_for(result, self.user_id)["remaining"], 1)
+        self.assertEqual(len(result["players"][0]["hand"]), 3)
+        self.assertIsNone(whot.pending_draw_for(result, self.user_id))
+        self.assertEqual(result["turn_user_id"], computer_id)
 
     def test_solo_computer_pick_two_returns_manual_draw_prompt_to_player(self):
         with self.session_factory() as db:
@@ -215,6 +216,12 @@ class SoloGamesTests(unittest.TestCase):
                 started["session"],
                 {"action": "play_card", "card_id": "circle-9"},
             )
+            penalty_result = self._action(
+                db,
+                "whot",
+                started["session"],
+                {"action": "draw"},
+            )
 
         session = result["session"]
         self.assertTrue(session["viewer"]["is_turn"])
@@ -229,6 +236,14 @@ class SoloGamesTests(unittest.TestCase):
             if player["user_id"] == self.user_id
         )
         self.assertEqual(human["card_count"], 1)
+        penalty_session = penalty_result["session"]
+        self.assertIsNone(penalty_session["state"]["pending_draw"])
+        player_after_penalty = next(
+            player
+            for player in penalty_session["state"]["players"]
+            if player["user_id"] == self.user_id
+        )
+        self.assertEqual(player_after_penalty["card_count"], 3)
 
     def test_scorecards_generate_opponent_scores_and_unlock_only_their_game(self):
         with self.session_factory() as db:

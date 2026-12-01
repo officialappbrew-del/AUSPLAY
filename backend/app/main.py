@@ -425,8 +425,8 @@ RULEBOOK_DEFAULTS = {
             "card even if you have a playable card; drawing passes your turn. A 1 holds the "
             "next player, 2 makes the next player draw two cards, 5 makes them draw three, "
             "8 skips, 14 starts a general market where each opponent draws one card, and "
-            "WHOT 20 chooses the next suit. Draw penalty cards one at a time when prompted; "
-            "penalty cards do not stack. The first player to empty their hand wins."
+            "WHOT 20 chooses the next suit. One draw action takes all cards for a Pick 2 or "
+            "Pick 3 penalty; penalty cards do not stack. The first player to empty their hand wins."
         ),
     },
 }

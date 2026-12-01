@@ -174,16 +174,16 @@ def draw_card(state: dict[str, Any], player_id: int) -> dict[str, Any]:
 
     result = deepcopy(state)
     result_player = _player(result, player_id)
-    card = _take_card(result)
-    if card is None:
-        raise ValueError("There are no cards left to draw")
-    result_player["hand"].append(card)
     pending = result.get("pending_draw")
     if pending:
         target = pending["targets"][0]
-        target["remaining"] -= 1
-        if target["remaining"] == 0:
-            pending["targets"].pop(0)
+        draw_count = target["remaining"]
+        for _ in range(draw_count):
+            card = _take_card(result)
+            if card is None:
+                raise ValueError("There are no cards left to draw")
+            result_player["hand"].append(card)
+        pending["targets"].pop(0)
         if pending["targets"]:
             result["turn_user_id"] = pending["targets"][0]["user_id"]
             result["last_result"] = "penalty_card_drawn"
@@ -192,6 +192,10 @@ def draw_card(state: dict[str, Any], player_id: int) -> dict[str, Any]:
             result["pending_draw"] = None
             result["last_result"] = "penalty_draw_complete"
     else:
+        card = _take_card(result)
+        if card is None:
+            raise ValueError("There are no cards left to draw")
+        result_player["hand"].append(card)
         result["last_result"] = "drew_card"
         _advance_turn(result, player_id)
     return result

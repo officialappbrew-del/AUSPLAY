@@ -95,7 +95,7 @@ class WhotEngineTests(unittest.TestCase):
 
         self.assertEqual(updated["turn_user_id"], 1)
 
-    def test_pick_cards_require_target_to_draw_each_penalty_card(self):
+    def test_one_draw_action_takes_all_pick_penalty_cards(self):
         for number, penalty in ((2, 2), (5, 3)):
             with self.subTest(number=number):
                 draw_pile = [card("square", value) for value in range(1, penalty + 1)]
@@ -117,15 +117,10 @@ class WhotEngineTests(unittest.TestCase):
                 self.assertEqual(whot.pending_draw_for(updated, 2)["remaining"], penalty)
                 self.assertEqual(whot.legal_moves(updated, 2), [])
 
-                for remaining in range(penalty, 0, -1):
-                    updated = whot.draw_card(updated, 2)
-                    self.assertEqual(len(updated["players"][1]["hand"]), 1 + penalty - remaining + 1)
-                    if remaining > 1:
-                        self.assertEqual(updated["turn_user_id"], 2)
-                        self.assertEqual(whot.pending_draw_for(updated, 2)["remaining"], remaining - 1)
-                    else:
-                        self.assertEqual(updated["turn_user_id"], 3)
-                        self.assertIsNone(updated["pending_draw"])
+                updated = whot.draw_card(updated, 2)
+                self.assertEqual(len(updated["players"][1]["hand"]), 1 + penalty)
+                self.assertEqual(updated["turn_user_id"], 3)
+                self.assertIsNone(updated["pending_draw"])
 
     def test_general_market_lets_each_opponent_draw_manually_then_returns_turn(self):
         game = state(
@@ -170,8 +165,9 @@ class WhotEngineTests(unittest.TestCase):
         self.assertEqual(whot.pending_draw_for(updated, 1), {"reason": "pick_2", "remaining": 2})
 
         updated = whot.draw_card(updated, 1)
-        self.assertEqual(len(updated["players"][0]["hand"]), 2)
-        self.assertEqual(whot.pending_draw_for(updated, 1), {"reason": "pick_2", "remaining": 1})
+        self.assertEqual(len(updated["players"][0]["hand"]), 3)
+        self.assertIsNone(whot.pending_draw_for(updated, 1))
+        self.assertEqual(updated["turn_user_id"], 2)
     def test_draw_is_available_with_a_legal_play_and_passes_after_drawing(self):
         game = state(
             [[card("circle", 9)], [card("square", 7)]],
