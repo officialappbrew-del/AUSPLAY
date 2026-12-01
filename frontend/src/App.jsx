@@ -8038,8 +8038,8 @@ function HomeApp() {
       )}
 
       <footer>
-        AusPlay is developed by appBrew for Aus Tech Limited · Adults 18+ only. Games are for entertainment only. No real-money gambling, betting, or wagering is offered.
-         All games use eal-money play, deposits, and prizes are not available.
+        AusPlay is developed by appBrew for Aus Tech Limited as an Adults 18+ only game. The Games are for entertainment and a little betting, or wagering is offered.
+        All games use virtual and not real money play for now, deposits, and prizes will be available soon.
       </footer>
     </div>
   );
