@@ -629,6 +629,23 @@ class PracticeRoomPrivacyTests(unittest.TestCase):
                     if game_id == "ludo":
                         self.assertTrue(response["fairness"]["available"])
                         self.assertEqual(response["fairness"]["rolls"], [])
+                    elif game_id == "whot":
+                        cards = (
+                            game.state["draw_pile"]
+                            + game.state["discard_pile"]
+                            + [
+                                card
+                                for player in game.state["players"]
+                                for card in player["hand"]
+                            ]
+                        )
+                        self.assertCountEqual(
+                            [card["id"] for card in cards],
+                            [card["id"] for card in main.whot.build_deck()],
+                        )
+                        self.assertFalse(
+                            any(card["number"] in (6, 9) for card in cards)
+                        )
             db.rollback()
 
     def test_unanimous_active_stop_refunds_and_reescrows_each_stake(self):
