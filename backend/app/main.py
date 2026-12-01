@@ -399,11 +399,14 @@ RULEBOOK_DEFAULTS = {
         ),
     },
     "polo": {
-        "title": "AusPlay Four-Chukka Polo",
+        "title": "AusPlay Polo",
         "content": (
-            "Each team captain records their team's goals after each of four chukkas. "
-            "The team with the most goals wins; tied scores remain a draw. Scores are "
-            "self-reported for friendly practice."
+            "In solo play, ride with W/A/S/D or the arrow keys and press Space or Swing "
+            "Mallet to strike the ball. Move it through the opponent's goal; first to three "
+            "goals wins. On touch screens, hold the on-screen direction controls and tap "
+            "Swing Mallet. Multiplayer Polo uses a four-chukka scorecard: each captain "
+            "records their team's goals after each chukka, and the team with the most goals "
+            "wins; a tie remains a draw."
         ),
     },
     "snooker": {

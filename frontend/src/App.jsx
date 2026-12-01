@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import * as api from "./api";
+import PoloGame from "./PoloGame";
 import { SnookerScorecard, SnookerTable } from "./SnookerGame";
 import { verifyLudoProof } from "./fairness";
 import {
@@ -5209,7 +5210,12 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
           ) : gameId === "golf" ? (
             <GolfScorecard {...scorecardProps} />
           ) : gameId === "polo" ? (
-            <PoloScorecard {...scorecardProps} />
+            <PoloGame
+              key={game.solo_session_id}
+              playerName={username}
+              difficulty={difficulty}
+              level={game.level}
+            />
           ) : (
             <SnookerScorecard
               {...scorecardProps}
@@ -5547,7 +5553,7 @@ const GAME_DESCRIPTIONS = {
   draughts: "Capture pieces and crown your kings.",
   golf: "Compete across a friendly nine-hole scorecard.",
   ludo: "Race your tokens home with fair server-rolled dice.",
-  polo: "Track team goals across four chukkas.",
+  polo: "Ride, swing your mallet, and score in a real-time Polo match.",
   snooker: "Aim, control power and pot balls in a best-of-three match.",
   whot: "Match suits, play action cards, and empty your hand.",
 };
