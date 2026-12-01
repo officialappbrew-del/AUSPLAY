@@ -1,0 +1,32 @@
+.snooker-game { display:grid; grid-template-columns:minmax(0,1.7fr) minmax(240px,.8fr); gap:18px; align-items:start; }
+.snooker-table-card { min-width:0; padding:clamp(12px,2vw,22px); }
+.snooker-table-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; }
+.snooker-table-heading h3,.snooker-controls h3 { margin:0 0 4px; font-size:20px; }
+.snooker-table-heading p { margin:0; color:var(--muted); font-size:14px; }
+.snooker-frame-tag { flex:0 0 auto; border:1px solid var(--border); border-radius:999px; padding:6px 10px; color:var(--accent); font-size:12px; font-weight:700; }
+.snooker-table { display:block; width:100%; aspect-ratio:2/1; border-radius:12px; touch-action:none; user-select:none; }
+.snooker-table-active { cursor:crosshair; }
+.snooker-table-instructions { padding:9px 2px 0; color:var(--muted); font-size:12px; text-align:center; }
+.snooker-controls { display:grid; gap:14px; }
+.snooker-player-scores { display:grid; gap:8px; }
+.snooker-player-scores > div { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:2px 12px; border:1px solid var(--border); border-radius:10px; padding:10px 12px; }
+.snooker-player-scores > div.snooker-player-current { border-color:#f8bb3d88; background:#f8bb3d0c; }
+.snooker-player-scores span { overflow:hidden; color:var(--muted); font-size:13px; text-overflow:ellipsis; white-space:nowrap; }
+.snooker-player-scores strong { grid-row:span 2; color:var(--text); font-size:25px; font-variant-numeric:tabular-nums; }
+.snooker-player-scores small { color:var(--muted); font-size:11px; }
+.snooker-target { margin:0; color:var(--accent); font-size:13px; font-weight:700; }
+.snooker-power-control { display:grid; grid-template-columns:1fr auto; align-items:center; gap:8px; color:var(--muted); font-size:13px; }
+.snooker-power-control strong { color:var(--text); font-variant-numeric:tabular-nums; }
+.snooker-power-control input { grid-column:1/-1; width:100%; accent-color:var(--accent); }
+.snooker-pending { margin:0; color:var(--accent); font-size:13px; }
+.snooker-last-shot { display:grid; gap:3px; border-left:3px solid var(--success); border-radius:4px; padding:8px 10px; background:#78cb9110; }
+.snooker-last-shot strong { font-size:13px; }
+.snooker-last-shot span { color:var(--muted); font-size:12px; line-height:1.4; }
+.snooker-last-shot.snooker-foul { border-color:var(--danger); background:#ff918710; }
+.snooker-rules-note { margin:0; color:var(--muted); font-size:12px; line-height:1.5; }
+.snooker-legacy-upgrade { display:grid; gap:9px; border-top:1px solid var(--border); padding-top:14px; }
+.snooker-legacy-upgrade p { color:var(--muted); font-size:12px; line-height:1.45; }
+
+@media (max-width:720px) {
+  .snooker-game { grid-template-columns:1fr; }
+}
