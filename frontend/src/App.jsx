@@ -4315,9 +4315,9 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
                     ? "Drawing..."
                     : pendingDraw
                       ? pendingDraw.reason === "general_market"
-                        ? "Draw general market card"
-                        : `Draw all ${pendingDraw.remaining} penalty cards`
-                      : "Draw card"}
+                        ? "Draw"
+                        : `Draw ${pendingDraw.remaining}`
+                      : "Draw"}
                 </ActionButton>
               )}
             </div>
@@ -4421,19 +4421,22 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
       >
         <h2 id="whot-suit-dialog-title">Play WHOT 20</h2>
         <p className="game-help-content">Which suit do you need your opponent to play?</p>
-        <label className="whot-suit-picker">
-          Choose a suit
-          <select
-            autoFocus
-            value={chosenSuit}
-            onChange={(event) => setChosenSuit(event.target.value)}
-          >
-            <option value="">Select a suit</option>
-            {["circle", "triangle", "cross", "square", "star"].map((suit) => (
-              <option key={suit} value={suit}>{WHOT_SUIT_NAMES[suit]}</option>
-            ))}
-          </select>
-        </label>
+        <div className="whot-suit-choices" role="group" aria-label="Choose a suit">
+          {["circle", "triangle", "cross", "square", "star"].map((suit, index) => (
+            <button
+              className={`whot-suit-choice${chosenSuit === suit ? " selected" : ""}`}
+              key={suit}
+              type="button"
+              aria-label={WHOT_SUIT_NAMES[suit]}
+              aria-pressed={chosenSuit === suit}
+              title={WHOT_SUIT_NAMES[suit]}
+              autoFocus={index === 0}
+              onClick={() => setChosenSuit(suit)}
+            >
+              <WhotSuitSymbol suit={suit} />
+            </button>
+          ))}
+        </div>
         <div className="game-help-actions">
           <ActionButton
             className="btn-secondary"

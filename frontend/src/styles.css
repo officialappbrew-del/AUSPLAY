@@ -647,9 +647,14 @@ textarea { width:100%; min-height:96px; resize:vertical; border-radius:8px; bord
 .whot-status { display:flex; min-width:0; flex-direction:column; align-items:flex-start; gap:4px; overflow-wrap:anywhere; text-transform:capitalize; }
 .whot-status span,.whot-player span { color:var(--muted); font-size:12px; }
 .whot-discard { display:flex; align-items:center; justify-content:center; gap:8px; color:var(--muted); }
-.whot-table-controls { display:flex; min-width:0; max-width:100%; flex-direction:column; align-items:flex-end; gap:8px; }
-.whot-suit-picker { display:grid; gap:4px; font-size:12px; }
-.whot-draw-button { max-width:100%; min-width:0; min-height:36px; padding:0 12px; border-radius:8px; font-size:13px; line-height:1.2; text-align:center; white-space:normal; }
+.whot-table-controls { display:flex; min-width:0; max-width:100%; flex-direction:column; align-items:flex-end; justify-self:end; align-self:center; gap:8px; }
+.whot-suit-choices { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; width:100%; margin-top:16px; }
+.whot-suit-choice { display:grid; place-items:center; min-width:0; width:100%; aspect-ratio:1; border:1px solid var(--border-strong); border-radius:10px; padding:8px; background:#fff; color:#5a0f1b; cursor:pointer; transition:border-color .15s ease,background .15s ease,transform .15s ease; }
+.whot-suit-choice .whot-suit-symbol { width:100%; height:100%; max-width:36px; max-height:36px; fill:currentColor; stroke:currentColor; }
+.whot-suit-choice:hover { transform:translateY(-2px); border-color:#5a0f1b; }
+.whot-suit-choice.selected { border:2px solid #5a0f1b; background:#5a0f1b12; box-shadow:0 0 0 2px #5a0f1b22; }
+.whot-suit-choice:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+.whot-draw-button { max-width:100%; min-width:0; min-height:36px; padding:0 10px; border-radius:8px; font-size:13px; line-height:1.2; text-align:center; white-space:nowrap; }
 .whot-card { --whot-card-color:#5a0f1b; position:relative; isolation:isolate; display:grid; grid-template-rows:1fr; justify-items:center; align-items:center; flex:0 0 auto; width:86px; height:128px; overflow:hidden; border:2px solid #fff; outline:1px solid var(--whot-card-color); outline-offset:-5px; border-radius:12px; padding:24px 8px 28px; background:#fff; color:var(--whot-card-color); box-shadow:0 5px 12px #0003,inset 0 0 0 1px #fff; font-family:Georgia,"Times New Roman",serif; cursor:default; transition:transform .16s ease,box-shadow .16s ease; }
 .whot-card::before { position:absolute; z-index:0; inset:5px; border:1px solid currentColor; border-radius:7px; content:""; opacity:.22; pointer-events:none; }
 .whot-card > * { position:relative; z-index:1; }
@@ -671,7 +676,6 @@ textarea { width:100%; min-height:96px; resize:vertical; border-radius:8px; bord
 .whot-discard .whot-card { width:104px; height:152px; }
 .whot-hand .whot-card { width:104px; min-width:104px; height:152px; min-height:152px; }
 .whot-result { max-width:100%; overflow-wrap:anywhere; color:var(--accent); font-size:13px; line-height:1.3; }
-.whot-suit-picker select { width:100%; }
 .whot-table .practice-note { color:var(--success); font-size:14px; line-height:1.5; }
 .whot-players { display:flex; flex-direction:column; gap:8px; }
 .whot-player { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; padding:12px; }
@@ -881,16 +885,14 @@ footer { border-top:1px solid var(--border); padding:32px 0 48px; color:var(--mu
   .ludo-roll-button { min-width:128px; padding-right:10px; padding-left:10px; }
   .whot-layout,.whot-main { grid-template-columns:1fr; gap:8px; }
   .whot-table { gap:8px; padding:10px; }
-  .whot-table-header { grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto auto; align-items:start; gap:8px; }
+  .whot-table-header { grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:center; gap:8px; }
   .whot-status { gap:2px; font-size:13px; }
   .whot-status span { font-size:11px; }
-  .whot-discard { grid-column:2; grid-row:1 / span 2; align-self:center; }
-  .whot-table-controls { grid-column:1; grid-row:2; align-items:flex-start; }
+  .whot-discard { grid-column:2; justify-self:center; }
+  .whot-table-controls { grid-column:3; align-items:flex-end; }
   .whot-discard .whot-card,.whot-hand .whot-card { width:72px; min-width:72px; height:106px; min-height:106px; padding:18px 6px 22px; border-radius:9px; }
   .whot-table-controls { gap:6px; }
-  .whot-suit-picker { display:grid; gap:3px; font-size:11px; }
-  .whot-suit-picker select { width:100%; min-width:0; min-height:34px; padding:4px 6px; font-size:12px; }
-  .whot-draw-button { width:100%; min-height:34px; padding:6px 7px; font-size:11px; }
+  .whot-draw-button { min-height:34px; padding:0 6px; font-size:11px; }
   .whot-player { gap:6px; }
   .whot-own-player { padding:10px; }
   .whot-hand { grid-template-columns:repeat(auto-fill,72px); gap:6px; }
