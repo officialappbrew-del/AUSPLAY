@@ -306,8 +306,10 @@ class ChessMove(BaseModel):
     uci: str = Field(min_length=4, max_length=5, pattern=r"^[a-h][1-8][a-h][1-8][qrbn]?$")
 
 
-class GolfScoreSubmission(BaseModel):
-    strokes: int = Field(ge=1, le=golf.MAX_STROKES_PER_HOLE)
+class GolfShotSubmission(BaseModel):
+    angle: float = Field(ge=-3.141593, le=3.141593)
+    power: float = Field(ge=0.05, le=1)
+    club: Literal["driver", "iron", "wedge", "putter"]
 
 
 class PoloGoalsSubmission(BaseModel):
@@ -340,6 +342,7 @@ class SoloGameAction(BaseModel):
     value: int | None = Field(default=None, ge=0, le=155)
     angle: float | None = Field(default=None, ge=-3.141593, le=3.141593)
     power: float | None = Field(default=None, ge=0.05, le=1)
+    club: Literal["driver", "iron", "wedge", "putter"] | None = None
     cue_x: float | None = Field(default=None, ge=82.5, le=250)
     cue_y: float | None = Field(default=None, ge=112.5, le=487.5)
 
@@ -406,8 +409,10 @@ RULEBOOK_DEFAULTS = {
     "golf": {
         "title": "AusPlay 9-hole Golf",
         "content": (
-            "Play nine holes in turn. Players record their own completed strokes for each hole; "
-            "the lowest total score wins. Scores are self-reported for friendly practice."
+            "Play nine holes by aiming and taking server-resolved shots. Choose a club and power; "
+            "flight, bounce, terrain, water and out-of-bounds hazards affect each shot. Hazards add "
+            "one penalty stroke and replay from the previous lie. Players pick up at 15 strokes "
+            "on a hole; the lowest total score wins."
         ),
     },
     "ludo": {
@@ -1718,7 +1723,11 @@ def _solo_game_response(
     solo_session: models.SoloGameSession,
     user: models.User,
 ) -> dict:
-    state = solo_session.state
+    state = (
+        golf.prepare_state(solo_session.state)
+        if solo_session.game_id == "golf"
+        else solo_session.state
+    )
     computer_id = -user.id
     computer_name = (
         f"Computer · {solo_session.difficulty.title()} · Level {solo_session.level}"
@@ -3071,40 +3080,10 @@ def _remove_departing_multiplayer_player(
         if next_state["turn_user_id"] == user_id:
             next_state["turn_user_id"] = players[departed_index % len(players)]["user_id"]
     elif game_id == "golf":
-        players = next_state["players"]
-        departed_index = next(
-            (index for index, player in enumerate(players) if player["user_id"] == user_id),
-            None,
-        )
-        if departed_index is None:
-            raise HTTPException(409, "The departing player is not in this match")
-        players.pop(departed_index)
-        turn_index = next_state["turn_index"]
-        if departed_index < turn_index:
-            turn_index -= 1
-        elif departed_index == turn_index:
-            turn_index = min(turn_index, len(players) - 1)
-        next_state["turn_index"] = turn_index
-        next_state["turn_user_id"] = players[turn_index]["user_id"]
-        hole_index = next_state["current_hole"] - 1
-        if all(player["scores"][hole_index] is not None for player in players):
-            if next_state["current_hole"] == len(next_state["pars"]):
-                totals = [
-                    sum(score for score in player["scores"] if score is not None)
-                    for player in players
-                ]
-                best_score = min(totals)
-                next_state["winner_user_ids"] = [
-                    player["user_id"]
-                    for player, total in zip(players, totals)
-                    if total == best_score
-                ]
-                next_state["status"] = "finished"
-                next_state["turn_user_id"] = None
-            else:
-                next_state["current_hole"] += 1
-                next_state["turn_index"] = 0
-                next_state["turn_user_id"] = players[0]["user_id"]
+        try:
+            next_state = golf.remove_player(next_state, user_id)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
     else:
         raise HTTPException(409, "This game does not support a multiplayer departure")
     return next_state
@@ -4938,16 +4917,22 @@ async def play_chess_move(
     return response
 
 
-@app.post("/rooms/{room_id}/golf/scores")
-async def submit_golf_score(
+@app.post("/rooms/{room_id}/golf/shots")
+async def submit_golf_shot(
     room_id: int,
-    body: GolfScoreSubmission,
+    body: GolfShotSubmission,
     user: models.User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
     game = _get_golf_game(db, room_id, user.id)
     try:
-        new_state = golf.submit_score(game.state, user.id, body.strokes)
+        new_state = golf.take_shot(
+            game.state,
+            user.id,
+            body.angle,
+            body.power,
+            body.club,
+        )
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 
@@ -4969,17 +4954,19 @@ async def submit_golf_score(
     )
     if updated.rowcount != 1:
         db.rollback()
-        raise HTTPException(409, "The game changed; refresh and try your score again")
+        raise HTTPException(409, "The game changed; refresh and try your shot again")
 
     db.add(
         models.GolfGameEvent(
             game_id=game.id,
             sequence=new_version,
             actor_user_id=user.id,
-            event_type="hole_score_submitted",
+            event_type="shot_taken",
             payload={
-                "hole": game.state["current_hole"],
-                "strokes": body.strokes,
+                "hole": game.state.get("current_hole", 1),
+                "angle": body.angle,
+                "power": body.power,
+                "club": body.club,
             },
             state=new_state,
         )
@@ -4989,7 +4976,7 @@ async def submit_golf_score(
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(409, "The game changed; refresh and try your score again") from exc
+        raise HTTPException(409, "The game changed; refresh and try your shot again") from exc
     db.refresh(game)
     response = _golf_game_response(game, user, db)
     await room_updates.publish(room_id, game.version)
@@ -6635,7 +6622,7 @@ def _golf_game_response(
     user: models.User,
     db: Session,
 ) -> dict:
-    state = game.state
+    state = golf.prepare_state(game.state)
     player_names = {
         str(player["user_id"]): db.scalar(
             select(models.User.username).where(models.User.id == player["user_id"])

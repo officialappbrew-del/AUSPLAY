@@ -6,22 +6,26 @@
 React (Vite) frontend + FastAPI backend. The current MVP foundation includes account
 registration and login, an adult-age confirmation, a game catalogue, and a practice-room
 lobby where signed-in users can create rooms, join other players, and play server-validated
-Draughts, Chess, Ludo, or Whot, and scorecard simulations for Golf,
-Polo, or Snooker. Each signed-in player can view a private profile with completed match
+Draughts, Chess, Ludo, Whot, and Golf, plus scorecard simulations for Polo or Snooker.
+Each signed-in player can view a private profile with completed match
 history, per-game results, win rate, and solo Draughts progress. Signed-in users can also
 play all seven games against the computer. Chess, Ludo, Whot, Golf, Polo, and Snooker each
 have independent 100-level progression saved to the account; wins unlock the next level.
 All seven solo games offer Easy, Medium, and Hard settings, separate from level progression;
 difficulty is retained when resuming a game.
-Computer opponents make server-side moves in the board and card games, while Golf, Polo,
-and Snooker generate difficulty- and level-based scorecards. Draughts retains its existing
+Computer opponents make server-side moves in the board and card games and take server-resolved
+Golf shots, while Polo and Snooker generate difficulty- and level-based scorecards. Draughts retains its existing
 solo mode.
 Chess supports standard legal moves, checkmate, castling, en passant, and promotion. Golf is
-played in 2-4 player, nine-hole scorecard matches; players enter their completed strokes in
-turn, and the lowest total wins. Polo is a two-player, four-chukka scorecard match; each
+a nine-hole, par-36 course for 2-4 players or solo play against the computer. Players aim by
+dragging on the course, choose a driver, 7 iron, wedge, or putter, and set shot power. The
+server simulates flight, bounce, terrain, water and out-of-bounds hazards. Hazards add one
+penalty stroke and replay from the previous lie; players pick up at 15 strokes on a hole.
+Golfers take turns until each holes out; the lowest total wins. Polo is a two-player,
+four-chukka scorecard match; each
 player represents a team and enters goals in turn. Snooker is a two-player,
 best-of-three frame scorecard; players enter their frame points in turn, and the first to
-two frame wins takes the match. These scorecard games use self-reported scores for friendly
+two frame wins takes the match. Polo and Snooker scorecard results are self-reported for friendly
 practice.
 
 For production deployment, follow [DEPLOYMENT.md](./DEPLOYMENT.md).
@@ -37,13 +41,13 @@ after the match, and the UI can verify the commitment and recorded rolls. Each c
 derives a big-endian HMAC-SHA256 value from `client_seed:nonce:attempt`, rejection-samples it
 without modulo bias, and maps the accepted value to 1-6.
 Chess uses standard chess rules; the server validates every move and records the match.
-Golf uses a fixed nine-hole course (par 36), with server-enforced turn order and stroke
-limits. Scores are entered by players and are not independently verified.
+Golf uses a fixed nine-hole course (par 36), with server-enforced turn order, shot physics,
+terrain, hazards and stroke limits. The lowest total wins.
 Polo uses four chukkas, with team goals entered by players in turn; ties are supported and
 scores are not independently verified.
 Snooker uses a best-of-three frame scorecard; players enter break points for each frame,
 and the first to two frame wins takes the match. Frame and match ties are supported.
-These scorecard scores are not independently verified.
+Polo and Snooker scorecard results are not independently verified.
 Whot uses a 54-card deck and deals five cards. Circle and Triangle have 1, 2, 3, 4,
 5, 7, 8, 10, 11, 12, 13, and 14; Cross and Square have 1, 2, 3, 5, 7, 10, 11, 13,
 and 14; Star has 1, 2, 3, 4, 5, 7, and 8. The deck also has five Whot 20 wild cards.

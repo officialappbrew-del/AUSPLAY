@@ -245,14 +245,14 @@ class SoloGamesTests(unittest.TestCase):
         )
         self.assertEqual(player_after_penalty["card_count"], 3)
 
-    def test_scorecards_generate_opponent_scores_and_unlock_only_their_game(self):
+    def test_solo_golf_computer_takes_a_shot_and_polo_keeps_its_scorecard(self):
         with self.session_factory() as db:
             golf_started = self._start(db, "golf")
             golf_result = self._action(
                 db,
                 "golf",
                 golf_started["session"],
-                {"action": "score", "value": 4},
+                {"action": "shot", "angle": 0.1, "power": 0.5, "club": "iron"},
             )
             golf_computer = next(
                 player
@@ -273,7 +273,7 @@ class SoloGamesTests(unittest.TestCase):
                 if team["user_id"] != self.user_id
             )
 
-        self.assertIsInstance(golf_computer["scores"][0], int)
+        self.assertGreaterEqual(golf_computer["strokes_this_hole"], 1)
         self.assertIsInstance(polo_computer["goals"][0], int)
 
     def test_solo_snooker_table_shot_is_applied_and_computer_replies(self):
@@ -349,16 +349,13 @@ class SoloGamesTests(unittest.TestCase):
         self.assertEqual(error.exception.status_code, 404)
         self.assertEqual(persisted.user_id, self.user_id)
 
-    def test_scorecard_opponents_scale_with_level(self):
+    def test_non_golf_scorecard_opponents_scale_with_level(self):
         with patch("app.solo_games.randbelow", return_value=2):
-            low_golf = solo_games._computer_golf_score(4, 1)
-            high_golf = solo_games._computer_golf_score(4, 100)
             low_polo = solo_games._computer_polo_goals(1)
             high_polo = solo_games._computer_polo_goals(100)
             low_snooker = solo_games._computer_snooker_break(1)
             high_snooker = solo_games._computer_snooker_break(100)
 
-        self.assertGreater(low_golf, high_golf)
         self.assertLess(low_polo, high_polo)
         self.assertLess(low_snooker, high_snooker)
 
@@ -370,10 +367,6 @@ class SoloGamesTests(unittest.TestCase):
         self.assertLess(easy, medium)
         self.assertLess(medium, hard)
         with patch("app.solo_games.randbelow", return_value=2):
-            golf_scores = [
-                solo_games._computer_golf_score(4, skill)
-                for skill in (easy, medium, hard)
-            ]
             polo_scores = [
                 solo_games._computer_polo_goals(skill)
                 for skill in (easy, medium, hard)
@@ -384,12 +377,21 @@ class SoloGamesTests(unittest.TestCase):
                 for skill in (easy, medium, hard)
             ]
 
-        self.assertGreater(golf_scores[0], golf_scores[1])
-        self.assertGreater(golf_scores[1], golf_scores[2])
         self.assertLess(polo_scores[0], polo_scores[1])
         self.assertLess(polo_scores[1], polo_scores[2])
         self.assertLess(snooker_scores[0], snooker_scores[1])
         self.assertLess(snooker_scores[1], snooker_scores[2])
+
+    def test_golf_computer_aiming_improves_with_level(self):
+        state = solo_games.initial_state("golf", self.user_id)
+        computer_id = -self.user_id
+        state["turn_index"] = 1
+        state["turn_user_id"] = computer_id
+        with patch("app.solo_games.randbelow", return_value=2000):
+            easy = solo_games._computer_golf_shot(state, computer_id, 15)
+            hard = solo_games._computer_golf_shot(state, computer_id, 100)
+
+        self.assertGreater(easy["last_shot"]["angle"], hard["last_shot"]["angle"])
 
     def test_hard_ludo_computer_prefers_the_highest_scoring_move(self):
         moves = [

@@ -14,45 +14,115 @@ class GolfEngineTests(unittest.TestCase):
     def setUp(self):
         self.state = golf.initial_state([1, 2, 3])
 
-    def test_turn_moves_between_players_then_advances_hole(self):
-        state = golf.submit_score(self.state, 1, 4)
-        self.assertEqual(state["turn_user_id"], 2)
-        self.assertEqual(state["players"][0]["scores"][0], 4)
-
-        state = golf.submit_score(state, 2, 5)
-        self.assertEqual(state["turn_user_id"], 3)
-        state = golf.submit_score(state, 3, 3)
-        self.assertEqual(state["current_hole"], 2)
-        self.assertEqual(state["turn_user_id"], 1)
-
-    def test_rejects_scores_out_of_turn_or_out_of_range(self):
-        with self.assertRaisesRegex(ValueError, "not your turn"):
-            golf.submit_score(self.state, 2, 4)
-        with self.assertRaisesRegex(ValueError, "between 1 and 15"):
-            golf.submit_score(self.state, 1, 16)
-        with self.assertRaisesRegex(ValueError, "between 1 and 15"):
-            golf.submit_score(self.state, 1, 0)
-
-    def test_lowest_total_wins_after_nine_holes(self):
+    def test_shots_move_the_ball_and_pass_the_turn(self):
         state = self.state
-        for hole in range(9):
-            scores = (3, 4, 5) if hole == 0 else (4, 4, 4)
-            for player_id, score in zip((1, 2, 3), scores):
-                state = golf.submit_score(state, player_id, score)
+        state["course"] = golf.course_for_hole(6)
+
+        updated = golf.take_shot(state, 1, 0, 0.7, "driver")
+
+        self.assertGreater(updated["players"][0]["ball"]["x"], state["course"]["tee"]["x"])
+        self.assertEqual(updated["players"][0]["strokes_this_hole"], 1)
+        self.assertEqual(updated["turn_user_id"], 2)
+        self.assertEqual(updated["shot_count"], 1)
+        self.assertGreater(len(updated["last_shot"]["trajectory"]), 1)
+
+    def test_default_driver_shot_on_first_hole_is_playable(self):
+        state = golf.initial_state([1, 2])
+
+        updated = golf.take_shot(state, 1, 0, 0.7, "driver")
+
+        self.assertIsNone(updated["last_shot"]["hazard"])
+        self.assertNotEqual(updated["players"][0]["ball"], state["course"]["tee"])
+
+    def test_shot_rejects_wrong_turn_invalid_power_and_unknown_club(self):
+        with self.assertRaisesRegex(ValueError, "not your turn"):
+            golf.take_shot(self.state, 2, 0, 0.5, "iron")
+        with self.assertRaisesRegex(ValueError, "power"):
+            golf.take_shot(self.state, 1, 0, 0, "iron")
+        with self.assertRaisesRegex(ValueError, "valid golf club"):
+            golf.take_shot(self.state, 1, 0, 0.5, "five_wood")
+
+    def test_departing_turn_player_is_skipped_when_rebuilding_turn_order(self):
+        state = golf.initial_state([1, 2, 3])
+        state["players"][0]["holed"] = True
+        state["players"][0]["scores"][0] = 1
+        state["turn_index"] = 1
+        state["turn_user_id"] = 2
+
+        updated = main._remove_departing_multiplayer_player("golf", state, 2)
+
+        self.assertEqual(updated["turn_user_id"], 3)
+        self.assertEqual(updated["turn_index"], 1)
+
+    def test_water_adds_a_penalty_and_replays_from_the_previous_lie(self):
+        state = golf.initial_state([1, 2])
+        player = state["players"][0]
+        player["ball"] = {"x": 490.0, "y": 390.0}
+
+        updated = golf.take_shot(state, 1, 0, 0.5, "putter")
+
+        self.assertEqual(updated["players"][0]["ball"], player["ball"])
+        self.assertEqual(updated["players"][0]["strokes_this_hole"], 2)
+        self.assertEqual(updated["last_shot"]["hazard"], "water")
+
+    def test_out_of_bounds_adds_a_penalty_and_replays_from_the_previous_lie(self):
+        state = golf.initial_state([1, 2])
+        player = state["players"][0]
+        player["ball"] = {"x": 990.0, "y": 300.0}
+
+        updated = golf.take_shot(state, 1, 0, 0.5, "putter")
+
+        self.assertEqual(updated["players"][0]["ball"], player["ball"])
+        self.assertEqual(updated["players"][0]["strokes_this_hole"], 2)
+        self.assertEqual(updated["last_shot"]["hazard"], "out_of_bounds")
+
+    def test_holing_out_advances_hole_after_each_player_finishes(self):
+        state = golf.initial_state([1, 2])
+        for player_id in (1, 2):
+            player = next(item for item in state["players"] if item["user_id"] == player_id)
+            player["ball"] = {
+                "x": state["course"]["hole"]["x"] - 5,
+                "y": state["course"]["hole"]["y"],
+            }
+            state = golf.take_shot(state, player_id, 0, 0.05, "putter")
+
+        self.assertEqual(state["current_hole"], 2)
+        self.assertEqual([player["scores"][0] for player in state["players"]], [1, 1])
+        self.assertEqual(state["turn_user_id"], 1)
+        self.assertEqual(state["players"][0]["ball"], state["course"]["tee"])
+
+    def test_max_strokes_ends_hole_and_scores_are_compared_after_nine(self):
+        state = golf.initial_state([1, 2])
+        for hole_index in range(9):
+            for player_id in (1, 2):
+                player = next(item for item in state["players"] if item["user_id"] == player_id)
+                player["ball"] = {
+                    "x": state["course"]["hole"]["x"] - 5,
+                    "y": state["course"]["hole"]["y"],
+                }
+                if hole_index == 0 and player_id == 2:
+                    player["strokes_this_hole"] = 14
+                    player["ball"] = dict(state["course"]["tee"])
+                else:
+                    player["strokes_this_hole"] = 0
+                state = golf.take_shot(
+                    state,
+                    player_id,
+                    0,
+                    0.05,
+                    "putter",
+                )
+                if hole_index == 0 and player_id == 2:
+                    player_after = next(
+                        item for item in state["players"] if item["user_id"] == player_id
+                    )
+                    self.assertEqual(player_after["scores"][0], 15)
 
         self.assertEqual(state["status"], "finished")
         self.assertEqual(state["winner_user_ids"], [1])
         self.assertIsNone(state["turn_user_id"])
         with self.assertRaisesRegex(ValueError, "finished"):
-            golf.submit_score(state, 1, 4)
-
-    def test_equal_totals_are_reported_as_a_tie(self):
-        state = self.state
-        for _ in range(9):
-            for player_id in (1, 2, 3):
-                state = golf.submit_score(state, player_id, 4)
-
-        self.assertEqual(state["winner_user_ids"], [1, 2, 3])
+            golf.take_shot(state, 1, 0, 0.5, "iron")
 
 
 class GolfRoomTests(unittest.TestCase):
@@ -77,7 +147,7 @@ class GolfRoomTests(unittest.TestCase):
         self.engine.dispose()
         self.temp_dir.cleanup()
 
-    def test_golf_room_starts_when_full_and_scores_are_saved(self):
+    def test_golf_room_starts_when_full_and_saves_server_resolved_shots(self):
         with self.session_factory() as db:
             host = db.get(models.User, self.player_ids[0])
             room = main.create_practice_room(
@@ -98,9 +168,9 @@ class GolfRoomTests(unittest.TestCase):
             )
             game = main.get_practice_game(room["id"], host, db)
             response = asyncio.run(
-                main.submit_golf_score(
+                main.submit_golf_shot(
                     room["id"],
-                    main.GolfScoreSubmission(strokes=3),
+                    main.GolfShotSubmission(angle=0, power=0.2, club="putter"),
                     host,
                     db,
                 )
@@ -122,12 +192,13 @@ class GolfRoomTests(unittest.TestCase):
         self.assertEqual(game["game_id"], "golf")
         self.assertTrue(game["viewer"]["is_turn"])
         self.assertEqual(response["version"], 1)
-        self.assertEqual(response["state"]["players"][0]["scores"][0], 3)
+        self.assertEqual(response["state"]["players"][0]["strokes_this_hole"], 1)
         self.assertEqual(listed_room["game_status"], "active")
-        self.assertEqual([event.event_type for event in events], ["game_started", "hole_score_submitted"])
+        self.assertEqual([event.event_type for event in events], ["game_started", "shot_taken"])
+        self.assertEqual(events[-1].payload["club"], "putter")
         self.assertTrue(next(item for item in main.games() if item["id"] == "golf")["playable"])
 
-    def test_non_player_cannot_submit_a_score(self):
+    def test_non_player_cannot_submit_a_shot(self):
         with self.session_factory() as db:
             host = db.get(models.User, self.player_ids[0])
             db.add(
@@ -151,9 +222,9 @@ class GolfRoomTests(unittest.TestCase):
             outsider = db.get(models.User, self.player_ids[2])
             with self.assertRaises(HTTPException) as error:
                 asyncio.run(
-                    main.submit_golf_score(
+                    main.submit_golf_shot(
                         room.id,
-                        main.GolfScoreSubmission(strokes=4),
+                        main.GolfShotSubmission(angle=0, power=0.5, club="iron"),
                         outsider,
                         db,
                     )

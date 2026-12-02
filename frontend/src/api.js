@@ -216,10 +216,10 @@ export const submitChessMove = (token, roomId, uci) =>
     method: "POST",
     body: JSON.stringify({ uci }),
   }, token);
-export const submitGolfScore = (token, roomId, strokes) =>
-  request(`/rooms/${roomId}/golf/scores`, {
+export const submitGolfShot = (token, roomId, shot) =>
+  request(`/rooms/${roomId}/golf/shots`, {
     method: "POST",
-    body: JSON.stringify({ strokes }),
+    body: JSON.stringify(shot),
   }, token);
 export const submitPoloScore = (token, roomId, goals) =>
   request(`/rooms/${roomId}/polo/scores`, {

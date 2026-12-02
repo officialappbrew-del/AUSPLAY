@@ -1,4 +1,4 @@
-from math import atan2
+from math import atan2, hypot
 from secrets import choice, randbelow
 from typing import Any
 
@@ -141,19 +141,33 @@ def apply_player_action(
         if state.get("mode") == "table":
             raise ValueError("Take a shot on the Snooker table")
 
+    if game_id == "golf":
+        angle = action.get("angle")
+        power = action.get("power")
+        if (
+            action_type != "shot"
+            or isinstance(angle, bool)
+            or not isinstance(angle, (int, float))
+            or isinstance(power, bool)
+            or not isinstance(power, (int, float))
+        ):
+            raise ValueError("Aim and take a Golf shot")
+        result = golf.take_shot(
+            state,
+            user_id,
+            float(angle),
+            float(power),
+            action.get("club"),
+        )
+        for _ in range(COMPUTER_TURN_LIMIT):
+            if result["status"] != "active" or result["turn_user_id"] != computer_id:
+                break
+            result = _computer_golf_shot(result, computer_id, computer_level)
+        return result
+
     value = action.get("value")
     if action_type != "score" or type(value) is not int:
         raise ValueError("Submit a valid score")
-    if game_id == "golf":
-        result = golf.submit_score(state, user_id, value)
-        if result["status"] == "active" and result["turn_user_id"] == computer_id:
-            par = result["pars"][result["current_hole"] - 1]
-            result = golf.submit_score(
-                result,
-                computer_id,
-                _computer_golf_score(par, computer_level),
-            )
-        return result
     if game_id == "polo":
         result = polo.submit_goals(state, user_id, value)
         if result["status"] == "active" and result["turn_user_id"] == computer_id:
@@ -291,10 +305,39 @@ def _choose_whot_card(
     return card_id, suit
 
 
-def _computer_golf_score(par: int, level: int) -> int:
-    expected_over_par = 3 - round((level - 1) * 0.05)
-    variation = randbelow(5) - 2
-    return min(15, max(1, par + expected_over_par + variation))
+def _computer_golf_shot(
+    state: dict[str, Any],
+    computer_id: int,
+    level: int,
+) -> dict[str, Any]:
+    golfer = next(
+        player for player in state["players"] if player["user_id"] == computer_id
+    )
+    ball = golfer["ball"]
+    hole = state["course"]["hole"]
+    distance = hypot(hole["x"] - ball["x"], hole["y"] - ball["y"])
+    if distance > 520:
+        club, expected_distance = "driver", 680
+    elif distance > 300:
+        club, expected_distance = "iron", 520
+    elif distance > 145:
+        club, expected_distance = "wedge", 360
+    else:
+        club, expected_distance = "putter", 230
+
+    angle = atan2(hole["y"] - ball["y"], hole["x"] - ball["x"])
+    aim_error = max(0.035, 0.3 - level * 0.0025)
+    angle += (randbelow(2001) / 1000 - 1) * aim_error
+    power_error = max(0.06, 0.25 - level * 0.0018)
+    power = min(
+        1.0,
+        max(
+            0.1,
+            distance / expected_distance
+            + (randbelow(2001) / 1000 - 1) * power_error,
+        ),
+    )
+    return golf.take_shot(state, computer_id, angle, power, club)
 
 
 def _computer_polo_goals(level: int) -> int:

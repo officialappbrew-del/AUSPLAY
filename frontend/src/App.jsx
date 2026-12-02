@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import * as api from "./api";
+import GolfGame from "./GolfGame";
 import PoloGame from "./PoloGame";
 import { SnookerScorecard, SnookerTable } from "./SnookerGame";
 import { verifyLudoProof } from "./fairness";
@@ -3941,111 +3942,15 @@ function ChessBoard({
   );
 }
 
-function GolfScorecard({ game, onSubmitScore, actionPending }) {
-  const { state, players, viewer } = game;
-  const [strokes, setStrokes] = useState(state.pars[state.current_hole - 1] || 4);
-  const golferOnTurn = state.players.find(
-    (player) => player.user_id === state.turn_user_id,
-  );
-  const currentPar = state.pars[state.current_hole - 1] || 4;
-  const winners = state.winner_user_ids.map((userId) => players[userId]);
-
-  useEffect(() => {
-    setStrokes(state.pars[state.current_hole - 1] || 4);
-  }, [game.room_id, state.current_hole]);
-
-  const status = state.status === "finished"
-    ? winners.length > 1
-      ? `Round complete. Tied winners: ${winners.join(", ")}.`
-      : `${winners[0]} wins with the lowest total.`
-    : viewer.is_turn
-      ? `Your turn to enter your strokes for hole ${state.current_hole} (par ${currentPar}).`
-      : `Waiting for ${players[golferOnTurn?.user_id]} to enter a score for hole ${state.current_hole}.`;
-
+function GolfScorecard({ game, onTakeShot, actionPending, TurnIndicator, PlayerProfileLink }) {
   return (
-    <div className="golf-layout">
-      <div className="card golf-scorecard-wrap">
-        <h3>Scorecard</h3>
-        <div className="golf-scorecard-scroll">
-          <table className="golf-scorecard">
-            <thead>
-              <tr>
-                <th scope="col">Player</th>
-                {state.pars.map((_, index) => (
-                  <th scope="col" key={index}>{index + 1}</th>
-                ))}
-                <th scope="col">Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr className="golf-par-row">
-                <th scope="row">Par</th>
-                {state.pars.map((par, index) => <td key={index}>{par}</td>)}
-                <td>{state.pars.reduce((sum, par) => sum + par, 0)}</td>
-              </tr>
-              {state.players.map((golfer) => {
-                const recordedScores = golfer.scores.filter((score) => score != null);
-                const total = recordedScores.reduce((sum, score) => sum + score, 0);
-                const isOnTurn = golfer.user_id === state.turn_user_id && state.status === "active";
-                return (
-                  <tr className={isOnTurn ? "golf-player-on-turn" : ""} key={golfer.user_id}>
-                    <th scope="row">
-                      <TurnIndicator
-                        playerName={players[golfer.user_id]}
-                        isTurn={isOnTurn}
-                        gameActive={state.status === "active"}
-                        turnStartedAt={game.turn_started_at}
-                      />
-                      <PlayerProfileLink username={players[golfer.user_id]} />
-                      {golfer.user_id === viewer.user_id ? " (you)" : ""}
-                    </th>
-                    {golfer.scores.map((score, index) => (
-                      <td key={index}>{score ?? "—"}</td>
-                    ))}
-                    <td>{recordedScores.length ? total : "—"}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
-      <div className="game-info card golf-controls">
-        <strong aria-live="polite">{status}</strong>
-        <p>
-          {state.status === "active"
-            ? `Hole ${state.current_hole} of ${state.pars.length} · Par ${currentPar}`
-            : `${state.pars.length} holes completed`}
-        </p>
-        {viewer.is_turn && state.status === "active" && (
-          <form onSubmit={(event) => {
-            event.preventDefault();
-            onSubmitScore(Number(strokes));
-          }}>
-            <label>
-              Your completed strokes
-              <input
-                type="number"
-                min="1"
-                max="15"
-                step="1"
-                value={strokes}
-                onChange={(event) => setStrokes(event.target.value)}
-                required
-              />
-            </label>
-            <ActionButton
-              className="btn"
-              type="submit"
-              loading={actionPending}
-              disabled={actionPending || !Number.isInteger(Number(strokes)) || Number(strokes) < 1 || Number(strokes) > 15}
-            >
-              {actionPending ? "Submitting..." : "Submit hole score"}
-            </ActionButton>
-          </form>
-        )}
-      </div>
-    </div>
+    <GolfGame
+      game={game}
+      onTakeShot={onTakeShot}
+      actionPending={actionPending}
+      TurnIndicator={TurnIndicator}
+      PlayerProfileLink={PlayerProfileLink}
+    />
   );
 }
 
@@ -5265,10 +5170,16 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
               game={game}
               onTakeShot={(shot) => void submitAction({ action: "shot", ...shot })}
               actionPending={pending}
+              TurnIndicator={TurnIndicator}
+              PlayerProfileLink={PlayerProfileLink}
               RotateBoardButton={RotateBoardButton}
             />
           ) : gameId === "golf" ? (
-            <GolfScorecard {...scorecardProps} />
+            <GolfScorecard
+              game={game}
+              onTakeShot={(shot) => void submitAction({ action: "shot", ...shot })}
+              actionPending={pending}
+            />
           ) : gameId === "polo" ? (
             <PoloGame
               key={game.solo_session_id}
@@ -5611,7 +5522,7 @@ const INITIAL_GAMES = [
 const GAME_DESCRIPTIONS = {
   chess: "Plan ahead in a classic strategy match.",
   draughts: "Capture pieces and crown your kings.",
-  golf: "Compete across a friendly nine-hole scorecard.",
+  golf: "Aim, choose your club and master a physics-driven nine-hole course.",
   ludo: "Race your tokens home with fair server-rolled dice.",
   polo: "Ride, swing your mallet, and score in a real-time Polo match.",
   snooker: "Aim, control power and pot balls in a best-of-three match.",
@@ -6939,11 +6850,11 @@ function HomeApp() {
     }
   }
 
-  async function submitGolfScore(strokes) {
+  async function takeGolfShot(shot) {
     setGameActionPending(true);
     setNotice("");
     try {
-      setActiveGame(await api.submitGolfScore(session.token, activeGame.room_id, strokes));
+      setActiveGame(await api.submitGolfShot(session.token, activeGame.room_id, shot));
     } catch (err) {
       setNotice(err.message);
     } finally {
@@ -8253,8 +8164,10 @@ function HomeApp() {
           ) : activeGame.game_id === "golf" ? (
             <GolfScorecard
               game={activeGame}
-              onSubmitScore={submitGolfScore}
+              onTakeShot={takeGolfShot}
               actionPending={gameActionPending}
+              TurnIndicator={TurnIndicator}
+              PlayerProfileLink={PlayerProfileLink}
             />
           ) : activeGame.game_id === "chess" ? (
             <ChessBoard
