@@ -189,7 +189,7 @@ export default function PenaltyShootoutGame({ playerName = "You", onClose }) {
   const aimY = GOAL.y + aim.y * 62;
   const flightX = flight ? flight.targetX - BALL.x : 0;
   const flightY = flight ? flight.targetY - BALL.y : 0;
-  const keeperAim = flight?.keeperAim || game.lastShot?.keeperAim || { x: 0, y: 0 };
+  const keeperAim = flight?.keeperAim || { x: 0, y: 0 };
   const keeperX = keeperAim ? GOAL.x + keeperAim.x * 125 : GOAL.x;
   const keeperY = keeperAim ? GOAL.y + keeperAim.y * 62 : GOAL.y + 55;
   const resultText = game.status === "finished"
