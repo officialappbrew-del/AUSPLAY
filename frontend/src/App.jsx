@@ -8243,7 +8243,7 @@ function HomeApp() {
                 )}
               <ActionButton
                 className="btn"
-                onClick={requestPracticeGameRestart}
+                onClick={() => requestPracticeGameRestart()}
                 disabled={
                   gameActionPending
                   || restartVote?.viewer_approved
