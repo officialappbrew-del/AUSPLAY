@@ -7544,7 +7544,7 @@ function HomeApp() {
 
       {notice && (
         <div
-          className={`${gameFocus || roomFocus ? "toast-notification" : "notice"} dismissible-notice`}
+          className={`${gameFocus || roomFocus || practiceRoomsFocus ? "toast-notification" : "notice"} dismissible-notice`}
           role="status"
           aria-live="polite"
         >
