@@ -206,12 +206,19 @@ class PasswordResetCompletion(AccountTokenSubmission):
     password: str = Field(min_length=8, max_length=128)
 
 
+class WhotRulesSubmission(BaseModel):
+    pick_2: bool = True
+    pick_5: bool = True
+    include_whot_20: bool = True
+
+
 class PracticeRoomCreate(BaseModel):
     game_id: str
     name: str
     max_players: int
     stake_kobo: int = Field(default=0, ge=0, le=50_000_000)
     is_public: bool = False
+    whot_rules: WhotRulesSubmission | None = None
 
 
 class PracticeRoomStakeUpdate(BaseModel):
@@ -1781,6 +1788,7 @@ def _solo_game_response(
             "winner_user_id": state["winner_user_id"],
             "last_result": state["last_result"],
             "pending_draw": whot.pending_draw_for(state, user.id),
+            "rules": state.get("rules", whot.DEFAULT_RULES),
         }
         response["legal_moves"] = whot.legal_moves(state, user.id)
         response["can_draw"] = whot.can_draw(state, user.id)
@@ -2056,6 +2064,20 @@ def practice_rooms(
         .order_by(models.PracticeRoom.created_at.desc())
     ).all()
 
+    active_user_ids_by_room: dict[int, list[int]] = {}
+    if rows:
+        for room_id, seat_user_id in db.execute(
+            select(
+                models.PracticeRoomSeat.room_id,
+                models.PracticeRoomSeat.user_id,
+            )
+            .where(
+                models.PracticeRoomSeat.room_id.in_([row[0].id for row in rows]),
+                models.PracticeRoomSeat.left_at.is_(None),
+            )
+        ).all():
+            active_user_ids_by_room.setdefault(room_id, []).append(seat_user_id)
+
     return [
         {
             "id": room.id,
@@ -2070,9 +2092,51 @@ def practice_rooms(
             "viewer_is_host": room.host_user_id == viewer_id,
             "is_public": room.is_public,
             "stake_kobo": room.stake_kobo,
+            "whot_rules": (
+                _whot_rules_response(
+                    room,
+                    viewer_id,
+                    active_user_ids_by_room.get(room.id, []),
+                )
+                if room.game_id == "whot"
+                else None
+            ),
         }
         for room, host_username, player_count, game_status, viewer_is_seated in rows
     ]
+
+
+def _whot_rules_config(room: models.PracticeRoom) -> dict[str, bool]:
+    stored = room.whot_rules or {}
+    return {
+        key: stored.get(key, default)
+        for key, default in whot.DEFAULT_RULES.items()
+    }
+
+
+def _whot_rules_require_approval(room: models.PracticeRoom) -> bool:
+    stored = room.whot_rules or {}
+    return stored.get(
+        "approval_required",
+        _whot_rules_config(room) != whot.DEFAULT_RULES,
+    )
+
+
+def _whot_rules_response(
+    room: models.PracticeRoom,
+    viewer_id: int | None,
+    player_ids: list[int],
+) -> dict:
+    config = _whot_rules_config(room)
+    approved_user_ids = set((room.whot_rules or {}).get("approved_user_ids", []))
+    approved_players = approved_user_ids.intersection(player_ids)
+    return {
+        **config,
+        "approval_required": _whot_rules_require_approval(room),
+        "approved_player_count": len(approved_players),
+        "required_player_count": len(player_ids),
+        "viewer_approved": viewer_id in approved_players,
+    }
 
 
 def _start_or_restart_room_game(
@@ -2199,13 +2263,19 @@ def _start_room_game(
             },
         )
     elif room.game_id == "whot":
+        rules = _whot_rules_config(room)
+        room.whot_rules = {
+            **rules,
+            "approval_required": False,
+            "approved_user_ids": player_ids,
+        }
         _start_or_restart_room_game(
             db,
             room,
             models.WhotGame,
             models.WhotGameEvent,
-            whot.initial_state(player_ids),
-            {"game_id": "whot"},
+            whot.initial_state(player_ids, rules=rules),
+            {"game_id": "whot", "rules": rules},
         )
     else:
         raise HTTPException(422, "This practice game cannot be restarted")
@@ -2279,6 +2349,49 @@ def _escrow_practice_room_stakes(db: Session, room: models.PracticeRoom) -> None
             "locked",
             f"match:{room.id}:{room.game_round}:stake",
         )
+
+
+def _start_whot_room_if_ready(
+    db: Session,
+    room: models.PracticeRoom,
+    seats: list[models.PracticeRoomSeat] | None = None,
+) -> bool:
+    if seats is None:
+        seats = db.scalars(
+            select(models.PracticeRoomSeat)
+            .where(
+                models.PracticeRoomSeat.room_id == room.id,
+                models.PracticeRoomSeat.left_at.is_(None),
+            )
+            .order_by(models.PracticeRoomSeat.seat_number)
+        ).all()
+    player_ids = [seat.user_id for seat in seats]
+    if len(player_ids) < 2:
+        return False
+
+    approved_user_ids = set((room.whot_rules or {}).get("approved_user_ids", []))
+    if (
+        _whot_rules_require_approval(room)
+        and not set(player_ids).issubset(approved_user_ids)
+    ):
+        return False
+
+    room.whot_rules = {
+        **_whot_rules_config(room),
+        "approval_required": False,
+        "approved_user_ids": player_ids,
+    }
+    _escrow_practice_room_stakes(db, room)
+    _start_room_game(db, room, seats)
+    db.execute(
+        update(models.PracticeRoomInvitation)
+        .where(
+            models.PracticeRoomInvitation.room_id == room.id,
+            models.PracticeRoomInvitation.status == "pending",
+        )
+        .values(status="expired", responded_at=models.now())
+    )
+    return True
 
 
 def _settle_practice_match(
@@ -2438,7 +2551,14 @@ def create_practice_room(
         raise HTTPException(422, "A wagered room must have at least two players")
     if body.stake_kobo and _wallet_balance(db, user.id) < body.stake_kobo:
         raise HTTPException(422, "Your available NGN balance is too low to host this room")
+    if body.whot_rules is not None and body.game_id != "whot":
+        raise HTTPException(422, "Whot rules can only be set for a Whot room")
 
+    whot_config = (
+        body.whot_rules.model_dump()
+        if body.whot_rules is not None
+        else whot.DEFAULT_RULES.copy()
+    )
     room = models.PracticeRoom(
         game_id=body.game_id,
         name=body.name.strip(),
@@ -2446,6 +2566,15 @@ def create_practice_room(
         max_players=body.max_players,
         is_public=body.is_public,
         stake_kobo=body.stake_kobo,
+        whot_rules=(
+            {
+                **whot_config,
+                "approval_required": whot_config != whot.DEFAULT_RULES,
+                "approved_user_ids": [user.id],
+            }
+            if body.game_id == "whot"
+            else None
+        ),
     )
     db.add(room)
     db.flush()
@@ -2463,6 +2592,11 @@ def create_practice_room(
         "game_id": room.game_id,
         "is_public": room.is_public,
         "stake_kobo": room.stake_kobo,
+        "whot_rules": (
+            _whot_rules_response(room, user.id, [user.id])
+            if room.game_id == "whot"
+            else None
+        ),
     }
 
 
@@ -2734,24 +2868,32 @@ def _join_room_for_user(
         )
     db.flush()
     player_total = player_count if replacement_seat is not None else player_count + 1
-    game_should_start = game_status == "active" or (
-        game_status is None and player_total >= 2
-    )
-    if game_status is None and game_should_start:
+    game_should_start = game_status == "active"
+    if game_status is None and player_total >= 2:
         try:
-            _escrow_practice_room_stakes(db, room)
-            _start_room_game(db, room)
-            db.execute(
-                update(models.PracticeRoomInvitation)
-                .where(
-                    models.PracticeRoomInvitation.room_id == room.id,
-                    models.PracticeRoomInvitation.status == "pending",
+            if room.game_id == "whot":
+                game_should_start = _start_whot_room_if_ready(db, room)
+            else:
+                game_should_start = True
+                _escrow_practice_room_stakes(db, room)
+                _start_room_game(db, room)
+                db.execute(
+                    update(models.PracticeRoomInvitation)
+                    .where(
+                        models.PracticeRoomInvitation.room_id == room.id,
+                        models.PracticeRoomInvitation.status == "pending",
+                    )
+                    .values(status="expired", responded_at=models.now())
                 )
-                .values(status="expired", responded_at=models.now())
-            )
         except HTTPException:
             db.rollback()
             raise
+    rules_pending = (
+        game_status is None
+        and room.game_id == "whot"
+        and player_total >= 2
+        and not game_should_start
+    )
     try:
         db.commit()
     except IntegrityError as exc:
@@ -2763,6 +2905,7 @@ def _join_room_for_user(
         "max_players": room.max_players,
         "game_started": game_should_start,
         "replacement": replacement_seat is not None,
+        "rules_pending": rules_pending,
     }
 
 
@@ -2775,6 +2918,128 @@ async def join_practice_room(
     result = _join_room_for_user(room_id, user, db)
     await room_updates.publish(room_id, 0)
     return result
+
+
+@app.patch("/rooms/{room_id}/whot-rules")
+async def update_practice_room_whot_rules(
+    room_id: int,
+    body: WhotRulesSubmission,
+    user: models.User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    room = db.scalar(
+        select(models.PracticeRoom)
+        .where(models.PracticeRoom.id == room_id)
+        .with_for_update()
+    )
+    if room is None:
+        raise HTTPException(404, "Practice room not found")
+    if room.game_id != "whot":
+        raise HTTPException(409, "This practice room is not a Whot game")
+    if room.host_user_id != user.id:
+        raise HTTPException(403, "Only the room owner can propose Whot rules")
+    game = db.scalar(
+        select(models.WhotGame).where(models.WhotGame.room_id == room_id)
+    )
+    if game is not None:
+        raise HTTPException(409, "Whot rules cannot be changed after the game starts")
+
+    new_config = body.model_dump()
+    approval_required = (
+        _whot_rules_require_approval(room)
+        or _whot_rules_config(room) != new_config
+    )
+    room.whot_rules = {
+        **new_config,
+        "approval_required": approval_required,
+        "approved_user_ids": [user.id],
+    }
+    seats = db.scalars(
+        select(models.PracticeRoomSeat)
+        .where(
+            models.PracticeRoomSeat.room_id == room_id,
+            models.PracticeRoomSeat.left_at.is_(None),
+        )
+        .order_by(models.PracticeRoomSeat.seat_number)
+    ).all()
+    try:
+        game_started = _start_whot_room_if_ready(db, room, seats)
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "The Whot room changed; refresh and try again") from exc
+    response = _whot_rules_response(room, user.id, [seat.user_id for seat in seats])
+    await room_updates.publish(room_id, 0)
+    return {**response, "game_started": game_started}
+
+
+@app.post("/rooms/{room_id}/whot-rules/approve")
+async def approve_practice_room_whot_rules(
+    room_id: int,
+    user: models.User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    room = db.scalar(
+        select(models.PracticeRoom)
+        .where(models.PracticeRoom.id == room_id)
+        .with_for_update()
+    )
+    if room is None:
+        raise HTTPException(404, "Practice room not found")
+    if room.game_id != "whot":
+        raise HTTPException(409, "This practice room is not a Whot game")
+    seats = db.scalars(
+        select(models.PracticeRoomSeat)
+        .where(
+            models.PracticeRoomSeat.room_id == room_id,
+            models.PracticeRoomSeat.left_at.is_(None),
+        )
+        .order_by(models.PracticeRoomSeat.seat_number)
+        .with_for_update()
+    ).all()
+    player_ids = [seat.user_id for seat in seats]
+    if user.id not in player_ids:
+        raise HTTPException(403, "You are not a player in this room")
+    game = db.scalar(
+        select(models.WhotGame)
+        .where(models.WhotGame.room_id == room_id)
+        .with_for_update()
+    )
+    if game is not None:
+        raise HTTPException(409, "The Whot game has already started")
+    if len(player_ids) < 2:
+        raise HTTPException(409, "At least two players must join before agreeing")
+
+    proposal = room.whot_rules or {
+        **whot.DEFAULT_RULES,
+        "approved_user_ids": [room.host_user_id],
+    }
+    approved_user_ids = set(proposal.get("approved_user_ids", []))
+    approved_user_ids.add(user.id)
+    room.whot_rules = {
+        **_whot_rules_config(room),
+        "approval_required": _whot_rules_require_approval(room),
+        "approved_user_ids": sorted(approved_user_ids),
+    }
+    try:
+        game_started = _start_whot_room_if_ready(db, room, seats)
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "The Whot room changed; refresh and try again") from exc
+    response = {
+        "room_id": room_id,
+        "game_started": game_started,
+        "whot_rules": _whot_rules_response(room, user.id, player_ids),
+    }
+    await room_updates.publish(room_id, 0)
+    return response
 
 
 def _remove_departing_multiplayer_player(
@@ -6732,6 +6997,7 @@ def _whot_game_response(
         "winner_user_id": state["winner_user_id"],
         "last_result": state["last_result"],
         "pending_draw": whot.pending_draw_for(state, user.id),
+        "rules": state.get("rules", whot.DEFAULT_RULES),
     }
     return {
         "room_id": game.room_id,

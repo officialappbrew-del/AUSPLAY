@@ -291,8 +291,11 @@ environment settings and never commit them.
    from the other account's room list. Invite that account by username; confirm its
    invitation appears, it can join, and the host sees the waiting-room player count update.
    Confirm the player can close the game view and return to the same room. Also create an
-   explicitly public room and confirm other accounts can find it. Confirm room chat works
-   in both browser sessions. For Chess, verify turns alternate and illegal moves are
+   explicitly public room and confirm other accounts can find it. For Whot, confirm the
+   standard rules start without a vote, then change a rule and verify all players must agree
+   before the custom-rules match starts; verify the accepted rules are shown on the board.
+   Confirm room chat works in both
+   browser sessions. For Chess, verify turns alternate and illegal moves are
    rejected. For Golf, verify each player enters a score in turn and the match ends after
    nine holes. For Polo, verify team scores are entered in turn and the match ends after
    four chukkas. For Whot, start a fresh match and verify its cards follow the listed

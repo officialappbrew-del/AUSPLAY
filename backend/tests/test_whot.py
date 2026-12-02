@@ -56,6 +56,38 @@ class WhotEngineTests(unittest.TestCase):
         self.assertEqual(len(wild_cards), 5)
         self.assertTrue(all(card["suit"] is None for card in wild_cards))
 
+    def test_house_rules_can_disable_pick_cards_and_remove_whot_cards(self):
+        rules = {
+            "pick_2": False,
+            "pick_5": False,
+            "include_whot_20": False,
+        }
+        game = whot.initial_state([1, 2], rules=rules)
+        deck = (
+            game["draw_pile"]
+            + game["discard_pile"]
+            + [card for player in game["players"] for card in player["hand"]]
+        )
+
+        self.assertEqual(game["rules"], rules)
+        self.assertEqual(len(deck), 49)
+        self.assertFalse(any(card["number"] == 20 for card in deck))
+        for number in (2, 5):
+            with self.subTest(number=number):
+                playing_state = state(
+                    [
+                        [card("circle", number), card("triangle", 4)],
+                        [card("star", 7)],
+                    ],
+                    top_card=card("circle", 3),
+                )
+                playing_state["rules"] = rules
+
+                updated = whot.play_card(playing_state, 1, f"circle-{number}")
+
+                self.assertIsNone(updated.get("pending_draw"))
+                self.assertEqual(updated["turn_user_id"], 2)
+
     def test_legal_moves_match_suit_number_or_whot(self):
         game = state(
             [[

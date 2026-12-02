@@ -33,6 +33,158 @@ class PracticeRoomPrivacyTests(unittest.TestCase):
         self.engine.dispose()
         self.temp_dir.cleanup()
 
+    def _join_and_approve_whot(self, room_id, user, db):
+        joined = asyncio.run(main.join_practice_room(room_id, user, db))
+        if not joined["game_started"]:
+            approval = asyncio.run(
+                main.approve_practice_room_whot_rules(room_id, user, db)
+            )
+            self.assertTrue(approval["game_started"])
+
+    def test_default_whot_rules_start_without_a_vote(self):
+        with self.session_factory() as db:
+            host = db.get(models.User, self.host_id)
+            invited = db.get(models.User, self.invited_id)
+            room = main.create_practice_room(
+                main.PracticeRoomCreate(
+                    game_id="whot",
+                    name="Default rules",
+                    max_players=2,
+                    is_public=True,
+                ),
+                host,
+                db,
+            )
+
+            joined = asyncio.run(
+                main.join_practice_room(room["id"], invited, db)
+            )
+            game = db.scalar(
+                select(models.WhotGame).where(
+                    models.WhotGame.room_id == room["id"]
+                )
+            )
+            stored_room = db.get(models.PracticeRoom, room["id"])
+            approval_required = main._whot_rules_require_approval(stored_room)
+
+        self.assertTrue(joined["game_started"])
+        self.assertFalse(joined["rules_pending"])
+        self.assertEqual(game.state["rules"], main.whot.DEFAULT_RULES)
+        self.assertFalse(approval_required)
+
+    def test_changing_a_default_rule_requires_every_player_to_agree(self):
+        with self.session_factory() as db:
+            host = db.get(models.User, self.host_id)
+            invited = db.get(models.User, self.invited_id)
+            room = main.create_practice_room(
+                main.PracticeRoomCreate(
+                    game_id="whot",
+                    name="Changed rules",
+                    max_players=2,
+                    is_public=True,
+                ),
+                host,
+                db,
+            )
+            updated = asyncio.run(
+                main.update_practice_room_whot_rules(
+                    room["id"],
+                    main.WhotRulesSubmission(
+                        pick_2=False,
+                        pick_5=True,
+                        include_whot_20=True,
+                    ),
+                    host,
+                    db,
+                )
+            )
+            joined = asyncio.run(
+                main.join_practice_room(room["id"], invited, db)
+            )
+            game_before_agreement = db.scalar(
+                select(models.WhotGame).where(
+                    models.WhotGame.room_id == room["id"]
+                )
+            )
+            approved = asyncio.run(
+                main.approve_practice_room_whot_rules(room["id"], invited, db)
+            )
+            game = db.scalar(
+                select(models.WhotGame).where(
+                    models.WhotGame.room_id == room["id"]
+                )
+            )
+
+        self.assertTrue(updated["approval_required"])
+        self.assertFalse(updated["game_started"])
+        self.assertTrue(joined["rules_pending"])
+        self.assertFalse(joined["game_started"])
+        self.assertIsNone(game_before_agreement)
+        self.assertTrue(approved["game_started"])
+        self.assertFalse(game.state["rules"]["pick_2"])
+
+    def test_whot_room_uses_proposed_rules_after_every_player_agrees(self):
+        with self.session_factory() as db:
+            host = db.get(models.User, self.host_id)
+            invited = db.get(models.User, self.invited_id)
+            room = main.create_practice_room(
+                main.PracticeRoomCreate(
+                    game_id="whot",
+                    name="House rules",
+                    max_players=2,
+                    is_public=True,
+                    whot_rules=main.WhotRulesSubmission(
+                        pick_2=False,
+                        pick_5=True,
+                        include_whot_20=False,
+                    ),
+                ),
+                host,
+                db,
+            )
+            join_result = asyncio.run(
+                main.join_practice_room(room["id"], invited, db)
+            )
+            game_before_approval = db.scalar(
+                select(models.WhotGame).where(
+                    models.WhotGame.room_id == room["id"]
+                )
+            )
+            approval = asyncio.run(
+                main.approve_practice_room_whot_rules(room["id"], invited, db)
+            )
+            game = db.scalar(
+                select(models.WhotGame).where(
+                    models.WhotGame.room_id == room["id"]
+                )
+            )
+            game_response = main.get_practice_game(room["id"], host, db)
+            cards = (
+                game.state["draw_pile"]
+                + game.state["discard_pile"]
+                + [
+                    card
+                    for player in game.state["players"]
+                    for card in player["hand"]
+                ]
+            )
+
+        self.assertFalse(join_result["game_started"])
+        self.assertTrue(join_result["rules_pending"])
+        self.assertIsNone(game_before_approval)
+        self.assertTrue(approval["game_started"])
+        self.assertEqual(
+            game.state["rules"],
+            {
+                "pick_2": False,
+                "pick_5": True,
+                "include_whot_20": False,
+            },
+        )
+        self.assertEqual(game_response["state"]["rules"], game.state["rules"])
+        self.assertEqual(len(cards), 49)
+        self.assertFalse(any(card["number"] == 20 for card in cards))
+
     def test_rooms_are_private_unless_host_makes_them_public(self):
         with self.session_factory() as db:
             host = db.get(models.User, self.host_id)
@@ -234,7 +386,7 @@ class PracticeRoomPrivacyTests(unittest.TestCase):
                 host,
                 db,
             )
-            asyncio.run(main.join_practice_room(room["id"], invited, db))
+            self._join_and_approve_whot(room["id"], invited, db)
             game = db.scalar(
                 select(models.WhotGame).where(
                     models.WhotGame.room_id == room["id"]
@@ -287,7 +439,7 @@ class PracticeRoomPrivacyTests(unittest.TestCase):
                 host,
                 db,
             )
-            asyncio.run(main.join_practice_room(room["id"], invited, db))
+            self._join_and_approve_whot(room["id"], invited, db)
 
             first_vote = asyncio.run(
                 main.request_practice_game_restart(
@@ -343,7 +495,7 @@ class PracticeRoomPrivacyTests(unittest.TestCase):
                 host,
                 db,
             )
-            asyncio.run(main.join_practice_room(room["id"], invited, db))
+            self._join_and_approve_whot(room["id"], invited, db)
             invitation = main.invite_player_to_practice_room(
                 room["id"],
                 main.PracticeRoomInvitationCreate(username="outsider"),
@@ -425,7 +577,7 @@ class PracticeRoomPrivacyTests(unittest.TestCase):
                 host,
                 db,
             )
-            asyncio.run(main.join_practice_room(room["id"], invited, db))
+            self._join_and_approve_whot(room["id"], invited, db)
             result = asyncio.run(main.leave_practice_room(room["id"], invited, db))
             settlement = db.scalar(
                 select(models.PracticeMatchRoundSettlement).where(
@@ -678,7 +830,7 @@ class PracticeRoomPrivacyTests(unittest.TestCase):
                 host,
                 db,
             )
-            asyncio.run(main.join_practice_room(room["id"], invited, db))
+            self._join_and_approve_whot(room["id"], invited, db)
             asyncio.run(main.request_practice_game_restart(room["id"], host, db))
             restarted = asyncio.run(
                 main.request_practice_game_restart(room["id"], invited, db)

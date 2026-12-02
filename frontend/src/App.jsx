@@ -4163,6 +4163,14 @@ const WHOT_ACTION_LABELS = {
 };
 const WHOT_HAND_PAGE_SIZE = 12;
 
+function actionLabelForWhotCard(number, rules) {
+  if ((number === 2 && rules?.pick_2 === false)
+    || (number === 5 && rules?.pick_5 === false)) {
+    return "";
+  }
+  return WHOT_ACTION_LABELS[number] || "";
+}
+
 function WhotSuitSymbol({ suit, style }) {
   let shape;
   switch (suit) {
@@ -4203,12 +4211,13 @@ function WhotSuitSymbol({ suit, style }) {
   );
 }
 
-function WhotCardFace({ number, suit }) {
+function WhotCardFace({ number, suit, rules }) {
+  const actionLabel = actionLabelForWhotCard(number, rules);
   const caption = number === 20
     ? "Whot"
     : number === 1 || number === 8 || number === 14
       ? ""
-      : WHOT_ACTION_LABELS[number] || WHOT_SUIT_NAMES[suit];
+      : actionLabel || WHOT_SUIT_NAMES[suit];
   return (
     <>
       <span className="whot-card-corner whot-card-corner-top">
@@ -4297,6 +4306,13 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
                 <span>Deck {state.draw_pile_count}</span>
               </span>
             </div>
+            <p className="whot-rules-summary">
+              2: {state.rules?.pick_2 === false ? "no pick penalty" : "pick 2"}
+              {" · "}
+              5: {state.rules?.pick_5 === false ? "no pick penalty" : "pick 3"}
+              {" · "}
+              Whot 20: {state.rules?.include_whot_20 === false ? "off" : "on"}
+            </p>
             <div className="whot-discard">
               <span
                 className={`whot-card ${state.discard_top.suit || "whot-wild"}`}
@@ -4305,7 +4321,11 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
                   ? WHOT_SUIT_NAMES[state.discard_top.suit]
                   : "Whot"} ${state.discard_top.number}`}
               >
-                <WhotCardFace number={state.discard_top.number} suit={state.discard_top.suit} />
+                <WhotCardFace
+                  number={state.discard_top.number}
+                  suit={state.discard_top.suit}
+                  rules={state.rules}
+                />
               </span>
             </div>
             <div className="whot-table-controls">
@@ -4393,9 +4413,13 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
                         }
                         onPlay(card.id);
                       }}
-                      aria-label={`${card.suit ? WHOT_SUIT_NAMES[card.suit] : "Whot"} ${card.number}${card.number === 20 ? ", choose a suit for your opponent" : WHOT_ACTION_LABELS[card.number] ? `, ${WHOT_ACTION_LABELS[card.number]}` : ""}`}
+                      aria-label={`${card.suit ? WHOT_SUIT_NAMES[card.suit] : "Whot"} ${card.number}${card.number === 20 ? ", choose a suit for your opponent" : actionLabelForWhotCard(card.number, state.rules) ? `, ${actionLabelForWhotCard(card.number, state.rules)}` : ""}`}
                     >
-                      <WhotCardFace number={card.number} suit={card.suit} />
+                      <WhotCardFace
+                        number={card.number}
+                        suit={card.suit}
+                        rules={state.rules}
+                      />
                     </ActionButton>
                   );
                 })}
@@ -5833,6 +5857,12 @@ function HomeApp() {
   const [notice, setNotice] = useState("");
   const [roomName, setRoomName] = useState("");
   const [gameId, setGameId] = useState("draughts");
+  const [whotRoomRules, setWhotRoomRules] = useState({
+    pick_2: true,
+    pick_5: true,
+    include_whot_20: true,
+  });
+  const [waitingWhotRulesDraft, setWaitingWhotRulesDraft] = useState(null);
   const [waitingRoomId, setWaitingRoomId] = useState(null);
   const [selectedGameFilter, setSelectedGameFilter] = useState(null);
   const [showSelectedGameOptions, setShowSelectedGameOptions] = useState(false);
@@ -5897,6 +5927,23 @@ function HomeApp() {
       .sort((a, b) => a - b)
       .join(",")
     : "";
+
+  useEffect(() => {
+    if (!waitingRoom?.whot_rules) {
+      setWaitingWhotRulesDraft(null);
+      return;
+    }
+    setWaitingWhotRulesDraft({
+      pick_2: waitingRoom.whot_rules.pick_2,
+      pick_5: waitingRoom.whot_rules.pick_5,
+      include_whot_20: waitingRoom.whot_rules.include_whot_20,
+    });
+  }, [
+    waitingRoom?.id,
+    waitingRoom?.whot_rules?.pick_2,
+    waitingRoom?.whot_rules?.pick_5,
+    waitingRoom?.whot_rules?.include_whot_20,
+  ]);
 
   useEffect(() => {
     setSelectedRestartGameId(
@@ -6619,10 +6666,16 @@ function HomeApp() {
         max_players: maxPlayers,
         stake_kobo: stakeKobo,
         is_public: roomIsPublic,
+        whot_rules: gameId === "whot" ? whotRoomRules : undefined,
       });
       setRoomName("");
       setRoomStake("0");
       setRoomIsPublic(false);
+      setWhotRoomRules({
+        pick_2: true,
+        pick_5: true,
+        include_whot_20: true,
+      });
       setRoomSearch("");
       setRoomAvailabilityFilter("all");
       setRoomGameFilter(gameId);
@@ -6681,6 +6734,54 @@ function HomeApp() {
       setNotice(error.message);
     } finally {
       setSavingRoomStake(null);
+    }
+  }
+
+  async function saveWaitingWhotRules(event) {
+    event.preventDefault();
+    if (!waitingRoom || !waitingWhotRulesDraft) return;
+    setGameActionPending(true);
+    setNotice("");
+    try {
+      const result = await api.updatePracticeRoomWhotRules(
+        session.token,
+        waitingRoom.id,
+        waitingWhotRulesDraft,
+      );
+      await reloadRooms();
+      if (result.game_started) {
+        await openGame(waitingRoom);
+      } else if (result.approval_required) {
+        setNotice("Whot rules updated. All players must agree before the game starts.");
+      } else {
+        setNotice("Default Whot rules are ready. The game starts when another player joins.");
+      }
+    } catch (error) {
+      setNotice(error.message);
+    } finally {
+      setGameActionPending(false);
+    }
+  }
+
+  async function approveWaitingWhotRules() {
+    if (!waitingRoom) return;
+    setGameActionPending(true);
+    setNotice("");
+    try {
+      const result = await api.approvePracticeRoomWhotRules(
+        session.token,
+        waitingRoom.id,
+      );
+      await reloadRooms();
+      if (result.game_started) {
+        await openGame(waitingRoom);
+      } else {
+        setNotice("You agreed to the Whot rules. Waiting for the other players.");
+      }
+    } catch (error) {
+      setNotice(error.message);
+    } finally {
+      setGameActionPending(false);
     }
   }
 
@@ -7538,6 +7639,51 @@ function HomeApp() {
                 ))}
               </select>
             </label>
+            {gameId === "whot" && (
+              <fieldset className="whot-room-rules">
+                <legend>Whot house rules</legend>
+                <label>
+                  Card 2
+                  <select
+                    value={whotRoomRules.pick_2 ? "pick" : "normal"}
+                    onChange={(event) => setWhotRoomRules((rules) => ({
+                      ...rules,
+                      pick_2: event.target.value === "pick",
+                    }))}
+                  >
+                    <option value="pick">Pick 2 cards</option>
+                    <option value="normal">No pick penalty</option>
+                  </select>
+                </label>
+                <label>
+                  Card 5
+                  <select
+                    value={whotRoomRules.pick_5 ? "pick" : "normal"}
+                    onChange={(event) => setWhotRoomRules((rules) => ({
+                      ...rules,
+                      pick_5: event.target.value === "pick",
+                    }))}
+                  >
+                    <option value="pick">Pick 3 cards</option>
+                    <option value="normal">No pick penalty</option>
+                  </select>
+                </label>
+                <label className="room-public-toggle">
+                  <input
+                    type="checkbox"
+                    checked={whotRoomRules.include_whot_20}
+                    onChange={(event) => setWhotRoomRules((rules) => ({
+                      ...rules,
+                      include_whot_20: event.target.checked,
+                    }))}
+                  />
+                  <span>Include the five Whot 20 cards</span>
+                </label>
+                <p className="section-note">
+                  The other players must agree to these rules before the match starts.
+                </p>
+              </fieldset>
+            )}
             <label>
               Max players
               <select value={maxPlayers} onChange={(e) => setMaxPlayers(Number(e.target.value))}>
@@ -7564,7 +7710,7 @@ function HomeApp() {
               <span>Make this room public so any player can find and join it</span>
             </label>
             <p className="section-note">
-              Private by default. Invite players by username after creating. The match starts when a second player joins; stakes are reserved then.
+              Private by default. Invite players by username after creating. Default Whot rules start when a second player joins; changing any Whot rule requires everyone to agree. Other matches start when a second player joins. Stakes are reserved when the match starts.
             </p>
             <ActionButton className="btn" type="submit" loading={creatingRoom}>
               {creatingRoom ? "Creating..." : "Create room"}
@@ -7861,21 +8007,114 @@ function HomeApp() {
             {waitingRoom.game_status === "not_started" ? (
               <>
                 <p className="room-lobby-waiting" role="status">
-                  {waitingRoom.players < waitingRoom.max_players
-                    ? "This room is open. Keep this view open while players join."
-                    : "The room is full. The game will start shortly."}
+                  {waitingRoom.game_id === "whot"
+                    ? waitingRoom.whot_rules?.approval_required
+                      ? "Everyone must agree to the changed Whot rules before the match starts."
+                      : "Default Whot rules are ready; the match starts when a second player joins."
+                    : waitingRoom.players < waitingRoom.max_players
+                      ? "This room is open. Keep this view open while players join."
+                      : "The room is full. The game will start shortly."}
                 </p>
+                {waitingRoom.game_id === "whot"
+                  && waitingRoom.whot_rules && (
+                    <div className="whot-room-rules room-rules-vote">
+                      <h3>Proposed Whot rules</h3>
+                      <ul>
+                        <li>
+                          Card 2: {waitingRoom.whot_rules.pick_2 ? "Pick 2 cards" : "No pick penalty"}
+                        </li>
+                        <li>
+                          Card 5: {waitingRoom.whot_rules.pick_5 ? "Pick 3 cards" : "No pick penalty"}
+                        </li>
+                        <li>
+                          Whot 20 cards: {waitingRoom.whot_rules.include_whot_20 ? "Included" : "Removed"}
+                        </li>
+                      </ul>
+                      {waitingRoom.whot_rules.approval_required && (
+                        <p role="status">
+                          {waitingRoom.whot_rules.approved_player_count}
+                          {" of "}
+                          {waitingRoom.whot_rules.required_player_count}
+                          {" players have agreed."}
+                        </p>
+                      )}
+                      {waitingRoom.viewer_is_host && waitingWhotRulesDraft && (
+                        <form onSubmit={saveWaitingWhotRules}>
+                          <label>
+                            Card 2
+                            <select
+                              value={waitingWhotRulesDraft.pick_2 ? "pick" : "normal"}
+                              onChange={(event) => setWaitingWhotRulesDraft((rules) => ({
+                                ...rules,
+                                pick_2: event.target.value === "pick",
+                              }))}
+                            >
+                              <option value="pick">Pick 2 cards</option>
+                              <option value="normal">No pick penalty</option>
+                            </select>
+                          </label>
+                          <label>
+                            Card 5
+                            <select
+                              value={waitingWhotRulesDraft.pick_5 ? "pick" : "normal"}
+                              onChange={(event) => setWaitingWhotRulesDraft((rules) => ({
+                                ...rules,
+                                pick_5: event.target.value === "pick",
+                              }))}
+                            >
+                              <option value="pick">Pick 3 cards</option>
+                              <option value="normal">No pick penalty</option>
+                            </select>
+                          </label>
+                          <label className="room-public-toggle">
+                            <input
+                              type="checkbox"
+                              checked={waitingWhotRulesDraft.include_whot_20}
+                              onChange={(event) => setWaitingWhotRulesDraft((rules) => ({
+                                ...rules,
+                                include_whot_20: event.target.checked,
+                              }))}
+                            />
+                            <span>Include the five Whot 20 cards</span>
+                          </label>
+                          <ActionButton
+                            className="btn"
+                            type="submit"
+                            loading={gameActionPending}
+                          >
+                            Update proposed rules
+                          </ActionButton>
+                        </form>
+                      )}
+                      {!waitingRoom.viewer_is_host
+                        && waitingRoom.players >= 2
+                        && waitingRoom.whot_rules.approval_required && (
+                        <ActionButton
+                          className="btn"
+                          onClick={approveWaitingWhotRules}
+                          disabled={
+                            gameActionPending
+                            || waitingRoom.whot_rules.viewer_approved
+                          }
+                        >
+                          {waitingRoom.whot_rules.viewer_approved
+                            ? "You agreed"
+                            : "Agree to rules"}
+                        </ActionButton>
+                      )}
+                    </div>
+                  )}
                 {waitingRoom.viewer_is_host ? (
                   <RoomInvitationForm
                     key={waitingRoom.id}
                     token={session.token}
                     roomId={waitingRoom.id}
                   />
-                ) : (
+                ) : waitingRoom.game_id !== "whot" || waitingRoom.players < 2 ? (
                   <p className="room-lobby-waiting">
                     The host will start the game when the next player joins.
                   </p>
-                )}
+                ) : null}
               </>
             ) : (
               <>

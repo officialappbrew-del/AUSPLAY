@@ -75,6 +75,7 @@ class PracticeRoom(Base):
     stake_kobo: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     game_round: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     game_restart: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    whot_rules: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 

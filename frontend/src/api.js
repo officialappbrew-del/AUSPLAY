@@ -117,6 +117,13 @@ export const invitePracticeRoomPlayer = (token, roomId, username) =>
   }, token);
 export const joinPracticeRoom = (token, roomId) =>
   request(`/rooms/${roomId}/join`, { method: "POST" }, token);
+export const updatePracticeRoomWhotRules = (token, roomId, rules) =>
+  request(`/rooms/${roomId}/whot-rules`, {
+    method: "PATCH",
+    body: JSON.stringify(rules),
+  }, token);
+export const approvePracticeRoomWhotRules = (token, roomId) =>
+  request(`/rooms/${roomId}/whot-rules/approve`, { method: "POST" }, token);
 export const leavePracticeRoom = (token, roomId) =>
   request(`/rooms/${roomId}/leave`, { method: "POST" }, token);
 export const getRoomInvitations = (token) => request("/room-invitations", {}, token);

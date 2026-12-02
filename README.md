@@ -59,6 +59,12 @@ per-player NGN stake selected by the room creator. The stake is displayed before
 escrowed only when the room fills and its game starts. A sole winner receives the pot less 10%
 of losing stakes; a tie refunds each player's stake. Financial matches settle immediately when
 the game engine records a result. A later dispute does not reverse a completed payment.
+Multiplayer Whot rooms use the standard rules by default and start when a second player joins.
+The owner can change whether 2 keeps its Pick 2 effect, whether 5 keeps its Pick 3 effect, and
+whether the five Whot 20 cards are included. Any change to those defaults requires unanimous
+agreement from the seated players before the match starts; disabling a pick effect makes that
+card a normal number card. Agreed rules stay fixed for the match. Solo Whot keeps the standard
+rules.
 The room owner chooses the game for the next match; all seated players must approve a
 rematch. A rematch keeps the room and stake, while each match settles independently.
 Unanimously stopped matches refund the current round's locked stakes before the next

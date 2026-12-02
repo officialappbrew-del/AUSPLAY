@@ -11,30 +11,48 @@ SUIT_NUMBERS = {
     "star": (1, 2, 3, 4, 5, 7, 8),
 }
 HAND_SIZE = 5
+DEFAULT_RULES = {
+    "pick_2": True,
+    "pick_5": True,
+    "include_whot_20": True,
+}
 
 
-def build_deck() -> list[dict[str, Any]]:
+def build_deck(include_whot_20: bool = True) -> list[dict[str, Any]]:
     cards = [
         {"id": f"{suit}-{number}", "suit": suit, "number": number}
         for suit in SUITS
         for number in SUIT_NUMBERS[suit]
     ]
-    cards.extend(
-        {"id": f"whot-{copy}", "suit": None, "number": 20}
-        for copy in range(1, 6)
-    )
+    if include_whot_20:
+        cards.extend(
+            {"id": f"whot-{copy}", "suit": None, "number": 20}
+            for copy in range(1, 6)
+        )
     return cards
 
 
 def initial_state(
     player_ids: list[int],
     deck: list[dict[str, Any]] | None = None,
+    rules: dict[str, bool] | None = None,
 ) -> dict[str, Any]:
     if len(player_ids) not in (2, 3, 4) or len(set(player_ids)) != len(player_ids):
         raise ValueError("Whot requires 2-4 different players")
 
-    cards = build_deck() if deck is None else deepcopy(deck)
-    expected_ids = {card["id"] for card in build_deck()}
+    game_rules = {**DEFAULT_RULES, **(rules or {})}
+    if set(game_rules) != set(DEFAULT_RULES) or any(
+        not isinstance(value, bool) for value in game_rules.values()
+    ):
+        raise ValueError("Whot rules must define boolean values for every option")
+    cards = (
+        build_deck(game_rules["include_whot_20"])
+        if deck is None
+        else deepcopy(deck)
+    )
+    expected_ids = {
+        card["id"] for card in build_deck(game_rules["include_whot_20"])
+    }
     if len(cards) != len(expected_ids) or {card["id"] for card in cards} != expected_ids:
         raise ValueError("A Whot deck must contain each card exactly once")
     if deck is None:
@@ -58,6 +76,7 @@ def initial_state(
         "winner_user_id": None,
         "last_result": None,
         "pending_draw": None,
+        "rules": game_rules,
     }
 
 
@@ -130,7 +149,11 @@ def play_card(
     if played_card["number"] in (1, 8):
         _advance_turn(result, player_id, steps=2)
         result["last_result"] = "held" if played_card["number"] == 1 else "suspended"
-    elif played_card["number"] in (2, 5):
+    elif (
+        played_card["number"] == 2 and result.get("rules", DEFAULT_RULES)["pick_2"]
+    ) or (
+        played_card["number"] == 5 and result.get("rules", DEFAULT_RULES)["pick_5"]
+    ):
         penalty = 2 if played_card["number"] == 2 else 3
         next_player_id = _next_player_id(result, player_id)
         count = min(penalty, _available_draw_count(result))
