@@ -15,6 +15,7 @@ import { findDirectionalTarget, getGamepadDirection } from "./gamepadNavigation"
 import { mergeGameCatalogue } from "./gameCatalogue";
 import { filterRooms, getRoomAvailability, uniqueRooms } from "./roomDiscovery";
 import { isRoomPlayerPresent } from "./roomPlayerPresence";
+import { getRestartGameOptions } from "./gameRestartOptions";
 
 const formatNaira = (kobo = 0) => new Intl.NumberFormat("en-NG", {
   style: "currency",
@@ -1127,11 +1128,18 @@ function AdminUsersWorkspace({ session }) {
   const [users, setUsers] = useState([]);
   const [totalUsers, setTotalUsers] = useState(0);
   const [search, setSearch] = useState("");
+  const [gameFilter, setGameFilter] = useState("all");
+  const [minimumWinRate, setMinimumWinRate] = useState("");
+  const [maximumWinRate, setMaximumWinRate] = useState("");
   const [page, setPage] = useState(0);
   const [reloadVersion, setReloadVersion] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [selectedUserId, setSelectedUserId] = useState(null);
+  const [playerStats, setPlayerStats] = useState(null);
+  const [playerStatsLoading, setPlayerStatsLoading] = useState(false);
+  const [playerStatsError, setPlayerStatsError] = useState("");
+  const [playerStatsReload, setPlayerStatsReload] = useState(0);
   const [draft, setDraft] = useState(null);
   const [saving, setSaving] = useState(false);
   const [statusPending, setStatusPending] = useState(false);
@@ -1144,7 +1152,15 @@ function AdminUsersWorkspace({ session }) {
     setLoading(true);
     setLoadError("");
     const timer = window.setTimeout(() => {
-      api.getAdminUsers(session.token, search, pageSize, page * pageSize)
+      api.getAdminUsers(
+        session.token,
+        search,
+        pageSize,
+        page * pageSize,
+        gameFilter,
+        minimumWinRate,
+        maximumWinRate,
+      )
         .then((result) => {
           if (stopped) return;
           setUsers(result.users);
@@ -1161,10 +1177,47 @@ function AdminUsersWorkspace({ session }) {
       stopped = true;
       window.clearTimeout(timer);
     };
-  }, [session.token, search, page, reloadVersion]);
+  }, [
+    session.token,
+    search,
+    gameFilter,
+    minimumWinRate,
+    maximumWinRate,
+    page,
+    reloadVersion,
+  ]);
+
+  useEffect(() => {
+    if (selectedUserId === null) {
+      setPlayerStats(null);
+      setPlayerStatsError("");
+      setPlayerStatsLoading(false);
+      return undefined;
+    }
+
+    let stopped = false;
+    setPlayerStats(null);
+    setPlayerStatsLoading(true);
+    setPlayerStatsError("");
+    api.getAdminPlayerStats(session.token, selectedUserId)
+      .then((stats) => {
+        if (!stopped) setPlayerStats(stats);
+      })
+      .catch((error) => {
+        if (!stopped) setPlayerStatsError(error.message);
+      })
+      .finally(() => {
+        if (!stopped) setPlayerStatsLoading(false);
+      });
+
+    return () => {
+      stopped = true;
+    };
+  }, [session.token, selectedUserId, playerStatsReload]);
 
   const selectedUser = users.find((item) => item.id === selectedUserId);
   const pageCount = Math.max(1, Math.ceil(totalUsers / pageSize));
+  const selectedGameName = INITIAL_GAMES.find((game) => game.id === gameFilter)?.name;
 
   function chooseUser(item) {
     setSelectedUserId(item.id);
@@ -1251,7 +1304,7 @@ function AdminUsersWorkspace({ session }) {
         <span className="admin-users-count">{totalUsers.toLocaleString()} accounts</span>
       </div>
       <div className="admin-users-toolbar">
-        <label>
+        <label className="admin-users-search">
           Search users
           <input
             type="search"
@@ -1263,6 +1316,57 @@ function AdminUsersWorkspace({ session }) {
               setDraft(null);
             }}
             placeholder="Username, display name, or email"
+          />
+        </label>
+        <label>
+          Game
+          <select
+            value={gameFilter}
+            onChange={(event) => {
+              setGameFilter(event.target.value);
+              setPage(0);
+              setSelectedUserId(null);
+              setDraft(null);
+            }}
+          >
+            <option value="all">All games</option>
+            {INITIAL_GAMES.filter((game) => PLAYER_STATS_GAME_IDS.includes(game.id)).map((game) => (
+              <option key={game.id} value={game.id}>{game.name}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Minimum win rate (%)
+          <input
+            type="number"
+            min="0"
+            max="100"
+            step="0.1"
+            value={minimumWinRate}
+            onChange={(event) => {
+              setMinimumWinRate(event.target.value);
+              setPage(0);
+              setSelectedUserId(null);
+              setDraft(null);
+            }}
+            placeholder="Any"
+          />
+        </label>
+        <label>
+          Maximum win rate (%)
+          <input
+            type="number"
+            min="0"
+            max="100"
+            step="0.1"
+            value={maximumWinRate}
+            onChange={(event) => {
+              setMaximumWinRate(event.target.value);
+              setPage(0);
+              setSelectedUserId(null);
+              setDraft(null);
+            }}
+            placeholder="Any"
           />
         </label>
         <span>Page {page + 1} of {pageCount}</span>
@@ -1282,7 +1386,7 @@ function AdminUsersWorkspace({ session }) {
       )}
       {loading && <p className="login-prompt" role="status">Loading users...</p>}
       {!loading && !loadError && users.length === 0 && (
-        <p className="empty-state">No users matched that search.</p>
+        <p className="empty-state">No users matched the current search and performance filters.</p>
       )}
       {!loading && !loadError && users.length > 0 && (
         <>
@@ -1293,6 +1397,12 @@ function AdminUsersWorkspace({ session }) {
                   <th scope="col">User</th>
                   <th scope="col">Role</th>
                   <th scope="col">Status</th>
+                  <th scope="col">
+                    {gameFilter === "all" ? "Matches" : `${selectedGameName} matches`}
+                  </th>
+                  <th scope="col">{gameFilter === "all" ? "Wins" : `${selectedGameName} wins`}</th>
+                  <th scope="col">{gameFilter === "all" ? "Losses" : `${selectedGameName} losses`}</th>
+                  <th scope="col">{gameFilter === "all" ? "Win rate" : `${selectedGameName} win rate`}</th>
                   <th scope="col">Available</th>
                   <th scope="col">Locked</th>
                   <th scope="col">Joined</th>
@@ -1300,10 +1410,29 @@ function AdminUsersWorkspace({ session }) {
                 </tr>
               </thead>
               <tbody>
-                {users.map((item) => (
-                  <tr key={item.id} className={selectedUserId === item.id ? "selected" : ""}>
+                {users.map((item) => {
+                  const rowStats = gameFilter === "all"
+                    ? item.match_stats
+                    : item.match_stats?.games?.[gameFilter];
+                  return (
+                  <tr
+                    key={item.id}
+                    className={selectedUserId === item.id ? "selected" : ""}
+                    aria-selected={selectedUserId === item.id}
+                    onClick={() => chooseUser(item)}
+                  >
                     <td>
-                      <strong>{item.display_name}</strong>
+                      <button
+                        type="button"
+                        className="admin-user-select"
+                        aria-pressed={selectedUserId === item.id}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          chooseUser(item);
+                        }}
+                      >
+                        {item.display_name}
+                      </button>
                       <span className="admin-user-identity">@{item.username}</span>
                       <span className="admin-user-identity">{item.email || "No email address"}</span>
                     </td>
@@ -1313,16 +1442,27 @@ function AdminUsersWorkspace({ session }) {
                         {item.is_active ? "Active" : "Deactivated"}
                       </span>
                     </td>
+                    <td>{rowStats?.played ?? "—"}</td>
+                    <td>{rowStats?.wins ?? "—"}</td>
+                    <td>{rowStats?.losses ?? "—"}</td>
+                    <td>{rowStats ? `${rowStats.win_rate}%` : "—"}</td>
                     <td>{formatNaira(item.available_kobo)}</td>
                     <td>{formatNaira(item.locked_kobo)}</td>
                     <td>{new Date(item.created_at).toLocaleDateString()}</td>
                     <td>
-                      <ActionButton className="link" onClick={() => chooseUser(item)}>
+                      <ActionButton
+                        className="link"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          chooseUser(item);
+                        }}
+                      >
                         Manage
                       </ActionButton>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -1367,6 +1507,70 @@ function AdminUsersWorkspace({ session }) {
             <div><span>Available balance</span><strong>{formatNaira(selectedUser.available_kobo)}</strong></div>
             <div><span>Locked balance</span><strong>{formatNaira(selectedUser.locked_kobo)}</strong></div>
           </div>
+          <section className="admin-player-performance" aria-labelledby="admin-player-performance-heading">
+            <h4 id="admin-player-performance-heading">Player performance</h4>
+            {playerStatsLoading && <p role="status">Loading match stats...</p>}
+            {playerStatsError && (
+              <div className="admin-player-stats-error">
+                <p role="alert">Could not load player stats: {playerStatsError}</p>
+                <ActionButton
+                  className="link"
+                  onClick={() => setPlayerStatsReload((current) => current + 1)}
+                >
+                  Retry
+                </ActionButton>
+              </div>
+            )}
+            {playerStats && (
+              <>
+                <div className="admin-player-performance-stats">
+                  <div><span>Matches</span><strong>{playerStats.stats.played}</strong></div>
+                  <div><span>Wins</span><strong>{playerStats.stats.wins}</strong></div>
+                  <div><span>Draws</span><strong>{playerStats.stats.draws}</strong></div>
+                  <div><span>Losses</span><strong>{playerStats.stats.losses}</strong></div>
+                  <div><span>Win rate</span><strong>{playerStats.stats.win_rate}%</strong></div>
+                </div>
+                <h5>Results by game</h5>
+                {playerStats.stats.played > 0 ? (
+                  <div
+                    className="admin-table-scroll admin-player-game-stats"
+                    role="region"
+                    aria-label={`Match results by game for ${selectedUser.username}`}
+                    tabIndex={0}
+                  >
+                    <table className="admin-data-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Game</th>
+                          <th scope="col">Played</th>
+                          <th scope="col">Wins</th>
+                          <th scope="col">Losses</th>
+                          <th scope="col">Draws</th>
+                          <th scope="col">Win rate</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {playerStats.games.filter((game) => game.played > 0).map((game) => (
+                          <tr key={game.game_id}>
+                            <td>{game.name}</td>
+                            <td>{game.played}</td>
+                            <td>{game.wins}</td>
+                            <td>{game.losses}</td>
+                            <td>{game.draws}</td>
+                            <td>
+                              {game.played
+                                ? `${(game.wins / game.played * 100).toFixed(1)}%`
+                                : "—"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : <p>No completed matches recorded for this player.</p>}
+              </>
+            )}
+          </section>
           <form className="admin-user-edit-form" onSubmit={saveUser}>
             <label>
               Display name
@@ -1503,7 +1707,7 @@ function AdminWorkspace({ session, onCloseFocus, onRulebooksChange, onNotice }) 
   const [withdrawalOtps, setWithdrawalOtps] = useState({});
 
   function handleAdminTabKeyDown(event) {
-    const tabs = ["users", "operations"];
+    const tabs = ["users", "operations", "reviews"];
     const selectedIndex = tabs.indexOf(adminTab);
     let nextIndex = -1;
     if (event.key === "Home") nextIndex = 0;
@@ -1544,7 +1748,7 @@ function AdminWorkspace({ session, onCloseFocus, onRulebooksChange, onNotice }) 
   }
 
   useEffect(() => {
-    if (adminTab !== "operations") return;
+    if (!["operations", "reviews"].includes(adminTab)) return;
     refreshQueues().catch((error) => onNotice(error.message));
   }, [session.token, adminTab]);
 
@@ -1700,7 +1904,20 @@ function AdminWorkspace({ session, onCloseFocus, onRulebooksChange, onNotice }) 
           onClick={() => setAdminTab("operations")}
           onKeyDown={handleAdminTabKeyDown}
         >
-          Wallets &amp; reviews
+          Wallets &amp; operations
+        </button>
+        <button
+          type="button"
+          id="admin-reviews-tab"
+          className={`admin-workspace-tab${adminTab === "reviews" ? " selected" : ""}`}
+          role="tab"
+          aria-selected={adminTab === "reviews"}
+          aria-controls="admin-reviews-panel"
+          tabIndex={adminTab === "reviews" ? 0 : -1}
+          onClick={() => setAdminTab("reviews")}
+          onKeyDown={handleAdminTabKeyDown}
+        >
+          Reports &amp; disputes ({reports.length + disputes.length})
         </button>
       </div>
       <div
@@ -1717,9 +1934,9 @@ function AdminWorkspace({ session, onCloseFocus, onRulebooksChange, onNotice }) 
         aria-labelledby="admin-operations-tab"
         hidden={adminTab !== "operations"}
       >
-      <h3 className="admin-operations-title">Wallets and review queue</h3>
+      <h3 className="admin-operations-title">Wallets and operations</h3>
       <p className="section-note">
-        Report review records outcomes; it does not automatically suspend accounts or change matches.
+        Review wallet transactions, host applications, and rulebook proposals.
       </p>
       <div className="admin-queues">
         <form className="card workflow-card" onSubmit={submitTopup}>
@@ -1892,90 +2109,124 @@ function AdminWorkspace({ session, onCloseFocus, onRulebooksChange, onNotice }) 
             </article>
           )) : <p>No pending rulebook proposals.</p>}
         </div>
-        <div className="card workflow-card">
-          <h3>Moderation reports ({reports.length})</h3>
-          {reports.length ? reports.map((report) => (
-            <article className="queue-item" key={report.id}>
-              <strong>{report.category.replaceAll("_", " ")}</strong>
-              <p>
-                Reported by {report.reporter}
-                {report.room_name ? ` · Room: ${report.room_name}` : ""}
-                {report.target_username ? ` · User: ${report.target_username}` : ""}
-              </p>
-              <p>{report.details}</p>
-              <label>
-                Resolution note
-                <textarea
+      </div>
+      </div>
+      <div
+        id="admin-reviews-panel"
+        role="tabpanel"
+        aria-labelledby="admin-reviews-tab"
+        hidden={adminTab !== "reviews"}
+      >
+        <h3 className="admin-operations-title">Reports and disputes</h3>
+        <p className="section-note">
+          Review each case and record a resolution or dismissal. These actions do not automatically
+          suspend accounts or change match results.
+        </p>
+        <AdminReviewQueues
+          reports={reports}
+          disputes={disputes}
+          resolutions={resolutions}
+          setResolutions={setResolutions}
+          onReviewReport={reviewReport}
+          onReviewDispute={reviewDispute}
+        />
+      </div>
+    </section>
+  );
+}
+
+function AdminReviewQueues({
+  reports,
+  disputes,
+  resolutions,
+  setResolutions,
+  onReviewReport,
+  onReviewDispute,
+}) {
+  return (
+    <div className="admin-queues admin-review-queues">
+      <div className="card workflow-card">
+        <h3>Moderation reports ({reports.length})</h3>
+        {reports.length ? reports.map((report) => (
+          <article className="queue-item" key={report.id}>
+            <strong>{report.category.replaceAll("_", " ")}</strong>
+            <p>
+              Reported by {report.reporter}
+              {report.room_name ? ` · Room: ${report.room_name}` : ""}
+              {report.target_username ? ` · User: ${report.target_username}` : ""}
+            </p>
+            <p>{report.details}</p>
+            <label>
+              Resolution note
+              <textarea
                 value={resolutions[report.id] || ""}
                 onChange={(event) => setResolutions((current) => ({
                   ...current,
                   [report.id]: event.target.value,
                 }))}
-                  minLength={10}
-                  maxLength={1000}
-                  rows={2}
-                />
-              </label>
-              <div className="queue-actions">
-                <ActionButton
-                  className="btn"
-                  disabled={(resolutions[report.id] || "").trim().length < 10}
-                  onClick={() => reviewReport(report.id, "resolve")}
-                >
-                  Resolve
-                </ActionButton>
-                <ActionButton className="link" onClick={() => reviewReport(report.id, "dismiss")}>
-                  Dismiss
-                </ActionButton>
-              </div>
-            </article>
-          )) : <p>No open moderation reports.</p>}
-        </div>
-        <div className="card workflow-card">
-          <h3>Game disputes ({disputes.length})</h3>
-          {disputes.length ? disputes.map((dispute) => (
-            <article className="queue-item" key={dispute.id}>
-              <strong>{dispute.game_id} · {dispute.room_name}</strong>
-              <p>Submitted by {dispute.reporter} · game version {dispute.game_version}</p>
-              <p>{dispute.details}</p>
-              <details className="dispute-snapshot">
-                <summary>Review recorded game snapshot</summary>
-                <pre>{JSON.stringify(dispute.snapshot, null, 2)}</pre>
-              </details>
-              <label>
-                Resolution note
-                <textarea
-                  value={resolutions[`dispute-${dispute.id}`] || ""}
-                  onChange={(event) => setResolutions((current) => ({
-                    ...current,
-                    [`dispute-${dispute.id}`]: event.target.value,
-                  }))}
-                  minLength={10}
-                  maxLength={1000}
-                  rows={2}
-                />
-              </label>
-              <div className="queue-actions">
-                <ActionButton
-                  className="btn"
-                  disabled={(resolutions[`dispute-${dispute.id}`] || "").trim().length < 10}
-                  onClick={() => reviewDispute(dispute.id, "resolve")}
-                >
-                  Resolve
-                </ActionButton>
-                <ActionButton
-                  className="link"
-                  onClick={() => reviewDispute(dispute.id, "dismiss")}
-                >
-                  Dismiss
-                </ActionButton>
-              </div>
-            </article>
-          )) : <p>No open game disputes.</p>}
-        </div>
+                minLength={10}
+                maxLength={1000}
+                rows={2}
+              />
+            </label>
+            <div className="queue-actions">
+              <ActionButton
+                className="btn"
+                disabled={(resolutions[report.id] || "").trim().length < 10}
+                onClick={() => onReviewReport(report.id, "resolve")}
+              >
+                Resolve
+              </ActionButton>
+              <ActionButton className="link" onClick={() => onReviewReport(report.id, "dismiss")}>
+                Dismiss
+              </ActionButton>
+            </div>
+          </article>
+        )) : <p>No open moderation reports.</p>}
       </div>
+      <div className="card workflow-card">
+        <h3>Game disputes ({disputes.length})</h3>
+        {disputes.length ? disputes.map((dispute) => (
+          <article className="queue-item" key={dispute.id}>
+            <strong>{dispute.game_id} · {dispute.room_name}</strong>
+            <p>Submitted by {dispute.reporter} · game version {dispute.game_version}</p>
+            <p>{dispute.details}</p>
+            <details className="dispute-snapshot">
+              <summary>Review recorded game snapshot</summary>
+              <pre>{JSON.stringify(dispute.snapshot, null, 2)}</pre>
+            </details>
+            <label>
+              Resolution note
+              <textarea
+                value={resolutions[`dispute-${dispute.id}`] || ""}
+                onChange={(event) => setResolutions((current) => ({
+                  ...current,
+                  [`dispute-${dispute.id}`]: event.target.value,
+                }))}
+                minLength={10}
+                maxLength={1000}
+                rows={2}
+              />
+            </label>
+            <div className="queue-actions">
+              <ActionButton
+                className="btn"
+                disabled={(resolutions[`dispute-${dispute.id}`] || "").trim().length < 10}
+                onClick={() => onReviewDispute(dispute.id, "resolve")}
+              >
+                Resolve
+              </ActionButton>
+              <ActionButton
+                className="link"
+                onClick={() => onReviewDispute(dispute.id, "dismiss")}
+              >
+                Dismiss
+              </ActionButton>
+            </div>
+          </article>
+        )) : <p>No open game disputes.</p>}
       </div>
-    </section>
+    </div>
   );
 }
 
@@ -5548,6 +5799,16 @@ function PlayerProfile({ token, initialProfile, initialProfileLoading, onProfile
   );
 }
 
+const PLAYER_STATS_GAME_IDS = [
+  "chess",
+  "draughts",
+  "golf",
+  "ludo",
+  "polo",
+  "snooker",
+  "whot",
+];
+
 const INITIAL_GAMES = [
   { id: "chess", name: "Chess", players: "2", playable: true },
   { id: "draughts", name: "Draughts", players: "2", playable: true },
@@ -5915,14 +6176,25 @@ function HomeApp() {
   ]);
 
   useEffect(() => {
+    const options = getRestartGameOptions(activeGame);
+    const voteTarget = activeGame?.room_round?.restart_vote?.next_game_id;
+    const defaultTarget = activeGame?.status === "active"
+      ? options[0]
+      : activeGame?.game_id;
     setSelectedRestartGameId(
-      activeGame?.room_round?.restart_vote?.next_game_id || activeGame?.game_id || "",
+      options.includes(voteTarget)
+        ? voteTarget
+        : options.includes(defaultTarget)
+          ? defaultTarget
+          : options[0] || "",
     );
   }, [
     activeGame?.room_id,
     activeGame?.game_id,
+    activeGame?.status,
     activeGame?.room_round?.round_number,
     activeGame?.room_round?.restart_vote?.next_game_id,
+    activeGame?.room_round?.players?.length,
   ]);
 
   useEffect(() => {
@@ -7112,12 +7384,22 @@ function HomeApp() {
   const expectedRestartMode = activeGame?.status === "finished"
     ? "play_again"
     : "stop_and_restart";
-  const restartVote = activeGame?.room_round?.restart_vote?.mode === expectedRestartMode
-    ? activeGame.room_round.restart_vote
+  const restartGameOptions = getRestartGameOptions(activeGame);
+  const pendingRestartVote = activeGame?.room_round?.restart_vote;
+  const restartVote = pendingRestartVote?.mode === expectedRestartMode
+    && (activeGame.status !== "active" || pendingRestartVote.next_game_id !== activeGame.game_id)
+    ? pendingRestartVote
     : null;
-  const restartGameId = selectedRestartGameId
-    || restartVote?.next_game_id
-    || activeGame?.game_id;
+  const defaultRestartGameId = activeGame?.status === "active"
+    ? restartGameOptions[0]
+    : activeGame?.game_id;
+  const restartGameId = restartGameOptions.includes(selectedRestartGameId)
+    ? selectedRestartGameId
+    : restartGameOptions.includes(restartVote?.next_game_id)
+      ? restartVote.next_game_id
+      : restartGameOptions.includes(defaultRestartGameId)
+        ? defaultRestartGameId
+        : restartGameOptions[0] || "";
   const restartGameName = games.find((game) => game.id === restartGameId)?.name
     || restartGameId;
   const restartLabel = activeGame?.status === "finished"
@@ -8225,7 +8507,7 @@ function HomeApp() {
             </div>
             <div className="room-actions">
               {activeGame.room_round?.viewer_is_host
-                && activeGame.room_round.compatible_game_ids?.length > 1 && (
+                && restartGameOptions.length > 1 && (
                   <label className="restart-game-picker">
                     Next match
                     <select
@@ -8233,7 +8515,7 @@ function HomeApp() {
                       onChange={(event) => setSelectedRestartGameId(event.target.value)}
                       disabled={gameActionPending || restartVote?.viewer_approved}
                     >
-                      {activeGame.room_round.compatible_game_ids.map((candidateId) => (
+                      {restartGameOptions.map((candidateId) => (
                         <option key={candidateId} value={candidateId}>
                           {games.find((game) => game.id === candidateId)?.name || candidateId}
                         </option>
@@ -8241,21 +8523,23 @@ function HomeApp() {
                     </select>
                   </label>
                 )}
-              <ActionButton
-                className="btn"
-                onClick={() => requestPracticeGameRestart()}
-                disabled={
-                  gameActionPending
-                  || restartVote?.viewer_approved
-                  || (!activeGame.room_round?.viewer_is_host && !restartVote)
-                  || activeGame.room_round?.replacement_pending
-                }
-                title={activeGame.status === "finished"
-                  ? "The room owner chooses the game; all players must agree to play again"
-                  : "The room owner chooses the next game; all players must agree to stop and restart"}
-              >
-                {restartButtonLabel}
-              </ActionButton>
+              {restartGameOptions.length > 0 && (
+                <ActionButton
+                  className="btn"
+                  onClick={() => requestPracticeGameRestart(restartGameId)}
+                  disabled={
+                    gameActionPending
+                    || restartVote?.viewer_approved
+                    || (!activeGame.room_round?.viewer_is_host && !restartVote)
+                    || activeGame.room_round?.replacement_pending
+                  }
+                  title={activeGame.status === "finished"
+                    ? "The room owner chooses the game; all players must agree to play again"
+                    : "The room owner chooses the next game; all players must agree to stop and restart"}
+                >
+                  {restartButtonLabel}
+                </ActionButton>
+              )}
               {canInviteReplacement && replacementInviteDismissed && (
                 <ActionButton
                   className="link"

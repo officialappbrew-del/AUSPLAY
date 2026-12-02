@@ -889,6 +889,104 @@ def resend_email_verification(
     return {"email_verified": False, "message": "Verification email sent"}
 
 
+def _player_match_result(user_id: int, state: dict[str, Any]) -> str:
+    winner_user_ids = state.get("winner_user_ids")
+    if winner_user_ids is None:
+        winner_user_id = state.get("winner_user_id")
+        winner_user_ids = [] if winner_user_id is None else [winner_user_id]
+
+    if not winner_user_ids or (
+        len(winner_user_ids) > 1 and user_id in winner_user_ids
+    ):
+        return "draw"
+    return "win" if user_id in winner_user_ids else "loss"
+
+
+def _admin_user_match_stats(
+    db: Session,
+    user_ids: list[int],
+) -> dict[int, dict[str, Any]]:
+    stats_by_user: dict[int, dict[str, Any]] = {
+        user_id: {
+            "played": 0,
+            "wins": 0,
+            "draws": 0,
+            "losses": 0,
+            "win_rate": 0,
+            "games": {},
+        }
+        for user_id in user_ids
+    }
+    if not user_ids:
+        return stats_by_user
+
+    seat_pairs = (
+        select(
+            models.PracticeRoomSeat.room_id.label("room_id"),
+            models.PracticeRoomSeat.user_id.label("user_id"),
+        )
+        .where(models.PracticeRoomSeat.user_id.in_(user_ids))
+        .distinct()
+        .subquery()
+    )
+    profile_games = (
+        ("draughts", models.DraughtsGame),
+        ("chess", models.ChessGame),
+        ("golf", models.GolfGame),
+        ("polo", models.PoloGame),
+        ("snooker", models.SnookerGame),
+        ("ludo", models.LudoGame),
+        ("whot", models.WhotGame),
+    )
+    match_queries = [
+        select(
+            literal(game_id).label("game_id"),
+            seat_pairs.c.user_id,
+            game_model.state.label("state"),
+        )
+        .select_from(game_model)
+        .join(seat_pairs, seat_pairs.c.room_id == game_model.room_id)
+        .where(game_model.status == "finished")
+        for game_id, game_model in profile_games
+    ]
+    completed_matches = union_all(*match_queries).subquery()
+    for match in db.execute(
+        select(
+            completed_matches.c.game_id,
+            completed_matches.c.user_id,
+            completed_matches.c.state,
+        )
+    ).mappings().yield_per(500):
+        state = match["state"]
+        if state.get("status") != "finished":
+            continue
+        user_stats = stats_by_user[match["user_id"]]
+        result = _player_match_result(match["user_id"], state)
+        result_key = {"win": "wins", "draw": "draws", "loss": "losses"}[result]
+        game_stats = user_stats["games"].setdefault(
+            match["game_id"],
+            {
+                "played": 0,
+                "wins": 0,
+                "draws": 0,
+                "losses": 0,
+                "win_rate": 0,
+            },
+        )
+        for stats in (user_stats, game_stats):
+            stats["played"] += 1
+            stats[result_key] += 1
+
+    for user_stats in stats_by_user.values():
+        for stats in (user_stats, *user_stats["games"].values()):
+            if stats["played"]:
+                stats["win_rate"] = round(
+                    stats["wins"] / stats["played"] * 100,
+                    1,
+                )
+    return stats_by_user
+
+
 def _build_player_profile(user: models.User, db: Session) -> dict:
     profile_games = (
         ("draughts", "Draughts", models.DraughtsGame),
@@ -944,19 +1042,7 @@ def _build_player_profile(user: models.User, db: Session) -> dict:
         state = match["state"]
         if state.get("status") != "finished":
             continue
-        winner_user_ids = state.get("winner_user_ids")
-        if winner_user_ids is None:
-            winner_user_id = state.get("winner_user_id")
-            winner_user_ids = [] if winner_user_id is None else [winner_user_id]
-
-        if not winner_user_ids or (
-            len(winner_user_ids) > 1 and user.id in winner_user_ids
-        ):
-            result = "draw"
-        elif user.id in winner_user_ids:
-            result = "win"
-        else:
-            result = "loss"
+        result = _player_match_result(user.id, state)
 
         game_stats = per_game[match["game_id"]]
         game_stats["played"] += 1
@@ -5574,10 +5660,24 @@ def admin_users(
     search: str = Query(default="", max_length=100),
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    game_id: str | None = Query(default=None, max_length=24),
+    min_win_rate: float | None = Query(default=None, ge=0, le=100),
+    max_win_rate: float | None = Query(default=None, ge=0, le=100),
     user: models.User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
     _require_admin(user)
+    if game_id is not None and game_id not in {
+        "draughts",
+        "chess",
+        "golf",
+        "polo",
+        "snooker",
+        "ludo",
+        "whot",
+    }:
+        raise HTTPException(422, "Invalid game filter")
+
     criteria = []
     search_term = search.strip().lower()
     if search_term:
@@ -5595,16 +5695,69 @@ def admin_users(
             )
         )
 
-    total = db.scalar(
-        select(func.count(models.User.id)).where(*criteria)
-    ) or 0
-    targets = db.scalars(
-        select(models.User)
-        .where(*criteria)
-        .order_by(models.User.created_at.desc(), models.User.id.desc())
-        .limit(limit)
-        .offset(offset)
-    ).all()
+    user_order = (models.User.created_at.desc(), models.User.id.desc())
+    if (
+        min_win_rate is not None
+        and max_win_rate is not None
+        and min_win_rate > max_win_rate
+    ):
+        raise HTTPException(422, "Minimum win rate cannot exceed maximum win rate")
+
+    if (
+        game_id is not None
+        or min_win_rate is not None
+        or max_win_rate is not None
+    ):
+        candidate_ids = db.scalars(
+            select(models.User.id).where(*criteria).order_by(*user_order)
+        ).all()
+        all_match_stats = _admin_user_match_stats(db, candidate_ids)
+        filtered_ids = []
+        for candidate_id in candidate_ids:
+            candidate_stats = all_match_stats[candidate_id]
+            if game_id is not None:
+                candidate_stats = candidate_stats["games"].get(game_id)
+                if candidate_stats is None:
+                    continue
+            if (
+                min_win_rate is not None
+                and candidate_stats["win_rate"] < min_win_rate
+            ):
+                continue
+            if (
+                max_win_rate is not None
+                and candidate_stats["win_rate"] > max_win_rate
+            ):
+                continue
+            filtered_ids.append(candidate_id)
+
+        total = len(filtered_ids)
+        page_ids = filtered_ids[offset:offset + limit]
+        targets = db.scalars(
+            select(models.User)
+            .where(models.User.id.in_(page_ids))
+            .order_by(*user_order)
+        ).all() if page_ids else []
+        match_stats = {
+            user_id: all_match_stats[user_id]
+            for user_id in page_ids
+        }
+    else:
+        total = db.scalar(
+            select(func.count(models.User.id)).where(*criteria)
+        ) or 0
+        targets = db.scalars(
+            select(models.User)
+            .where(*criteria)
+            .order_by(*user_order)
+            .limit(limit)
+            .offset(offset)
+        ).all()
+        match_stats = _admin_user_match_stats(
+            db,
+            [target.id for target in targets],
+        )
+
     balances: dict[int, dict[str, int]] = {
         target.id: {"available": 0, "locked": 0}
         for target in targets
@@ -5629,13 +5782,29 @@ def admin_users(
             balances[user_id][account] = int(amount)
     return {
         "users": [
-            _admin_user_payload(db, target, balances[target.id])
+            {
+                **_admin_user_payload(db, target, balances[target.id]),
+                "match_stats": match_stats[target.id],
+            }
             for target in targets
         ],
         "total": total,
         "limit": limit,
         "offset": offset,
     }
+
+
+@app.get("/admin/users/{user_id}/stats")
+def admin_user_stats(
+    user_id: int,
+    user: models.User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin(user)
+    target = db.get(models.User, user_id)
+    if target is None:
+        raise HTTPException(404, "User account not found")
+    return _build_player_profile(target, db)
 
 
 @app.patch("/admin/users/{user_id}")

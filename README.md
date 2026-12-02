@@ -149,13 +149,22 @@ automatically suspend accounts or change match outcomes.
 
 To bootstrap an administrator, first create and verify the account, then run
 `alembic upgrade head` followed by `python -m app.admin_cli USERNAME` from the `backend`
-directory. This local command promotes an existing account; there is no public endpoint
-for granting administrator access.
+directory. The command promotes an existing account in whichever database is configured through
+`DATABASE_URL`. For a hosted frontend, run it from the deployed backend service's shell so it
+targets the same production database used by the live API; running it locally without the
+production `DATABASE_URL` only promotes the local account. Sign in to the hosted app with that
+account and refresh the page after promotion. The frontend shows Administration only when the
+live API returns the `admin` role; there is no public endpoint for granting administrator access.
 
 The admin workspace includes a searchable, paginated user directory with profile and wallet
-details. Administrators can edit display names and recovery emails, change player/admin roles,
-and deactivate or reactivate accounts. Deactivation revokes access but retains wallet, payment,
-match, and audit records; Host access continues to be managed through application review.
+details. Each row shows the player’s completed matches, wins, losses, and win rate. Administrators
+can filter the directory by game and win-rate range; selecting a player shows detailed per-game
+results. Administrators can edit display names and recovery emails,
+change player/admin roles, and deactivate or reactivate accounts. Deactivation revokes access but
+retains wallet, payment, match, and audit records; Host access continues to be managed through
+application review. The
+Reports & disputes section provides review queues for moderation reports and game disputes, with
+resolution or dismissal actions and required outcome notes.
 
 Signed-in players can choose visible-tab break reminders (30, 60, 90, or 120 minutes, or off).
 These reminders are optional and are not a hard play-time limit. Players can dispute a finished

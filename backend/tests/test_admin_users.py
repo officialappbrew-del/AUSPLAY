@@ -28,6 +28,15 @@ class AdminUserManagementTests(unittest.TestCase):
                 models.LedgerEntry.__table__,
                 models.AdminUserAction.__table__,
                 models.AdminWalletTopUp.__table__,
+                models.PracticeRoom.__table__,
+                models.PracticeRoomSeat.__table__,
+                models.DraughtsGame.__table__,
+                models.ChessGame.__table__,
+                models.GolfGame.__table__,
+                models.PoloGame.__table__,
+                models.SnookerGame.__table__,
+                models.LudoGame.__table__,
+                models.WhotGame.__table__,
             ],
         )
         self.session_factory = sessionmaker(bind=self.engine, autoflush=False)
@@ -75,6 +84,9 @@ class AdminUserManagementTests(unittest.TestCase):
                 search="managed",
                 limit=25,
                 offset=0,
+                game_id=None,
+                min_win_rate=None,
+                max_win_rate=None,
                 user=admin,
                 db=db,
             )
@@ -233,3 +245,157 @@ class AdminUserManagementTests(unittest.TestCase):
 
         self.assertEqual(self_error.exception.status_code, 409)
         self.assertEqual(role_error.exception.status_code, 409)
+
+
+class AdminPlayerStatsTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.engine = create_engine(
+            f"sqlite:///{self.temp_dir.name}/test.db",
+            connect_args={"check_same_thread": False},
+        )
+        Base.metadata.create_all(self.engine)
+        self.session_factory = sessionmaker(bind=self.engine, autoflush=False)
+        with self.session_factory() as db:
+            admin = models.User(
+                username="stats_admin",
+                password_hash="unused",
+                role="admin",
+            )
+            player = models.User(username="stats_player", password_hash="unused")
+            opponent = models.User(username="stats_opponent", password_hash="unused")
+            db.add_all([admin, player, opponent])
+            db.flush()
+            won_room = models.PracticeRoom(
+                game_id="draughts",
+                name="Player win",
+                host_user_id=opponent.id,
+                max_players=2,
+                is_public=True,
+            )
+            lost_room = models.PracticeRoom(
+                game_id="chess",
+                name="Player loss",
+                host_user_id=opponent.id,
+                max_players=2,
+                is_public=True,
+            )
+            db.add_all([won_room, lost_room])
+            db.flush()
+            db.add_all([
+                models.PracticeRoomSeat(
+                    room_id=won_room.id,
+                    user_id=player.id,
+                    seat_number=1,
+                ),
+                models.PracticeRoomSeat(
+                    room_id=won_room.id,
+                    user_id=opponent.id,
+                    seat_number=2,
+                ),
+                models.PracticeRoomSeat(
+                    room_id=lost_room.id,
+                    user_id=player.id,
+                    seat_number=1,
+                ),
+                models.PracticeRoomSeat(
+                    room_id=lost_room.id,
+                    user_id=opponent.id,
+                    seat_number=2,
+                ),
+            ])
+            db.add_all([
+                models.DraughtsGame(
+                    room_id=won_room.id,
+                    red_player_id=player.id,
+                    black_player_id=opponent.id,
+                    state={"status": "finished", "winner_user_id": player.id},
+                    status="finished",
+                ),
+                models.ChessGame(
+                    room_id=lost_room.id,
+                    white_player_id=opponent.id,
+                    black_player_id=player.id,
+                    state={"status": "finished", "winner_user_id": opponent.id},
+                    status="finished",
+                ),
+            ])
+            db.commit()
+            self.admin_id = admin.id
+            self.player_id = player.id
+
+    def tearDown(self):
+        self.engine.dispose()
+        self.temp_dir.cleanup()
+
+    def test_admin_can_view_per_game_wins_losses_and_win_rate(self):
+        with self.session_factory() as db:
+            admin = db.get(models.User, self.admin_id)
+            result = main.admin_user_stats(self.player_id, user=admin, db=db)
+            users = main.admin_users(
+                search="stats_player",
+                limit=25,
+                offset=0,
+                game_id=None,
+                min_win_rate=None,
+                max_win_rate=None,
+                user=admin,
+                db=db,
+            )
+            game_filtered_users = main.admin_users(
+                search="",
+                limit=25,
+                offset=0,
+                game_id="draughts",
+                min_win_rate=90,
+                max_win_rate=None,
+                user=admin,
+                db=db,
+            )
+            game_filtered_losers = main.admin_users(
+                search="",
+                limit=25,
+                offset=0,
+                game_id="chess",
+                min_win_rate=0,
+                max_win_rate=0,
+                user=admin,
+                db=db,
+            )
+
+        self.assertEqual(result["stats"]["played"], 2)
+        self.assertEqual(result["stats"]["wins"], 1)
+        self.assertEqual(result["stats"]["losses"], 1)
+        self.assertEqual(result["stats"]["win_rate"], 50.0)
+        games = {game["game_id"]: game for game in result["games"]}
+        self.assertEqual(games["draughts"]["wins"], 1)
+        self.assertEqual(games["draughts"]["losses"], 0)
+        self.assertEqual(games["chess"]["wins"], 0)
+        self.assertEqual(games["chess"]["losses"], 1)
+        row_stats = users["users"][0]["match_stats"]
+        self.assertEqual(row_stats["played"], 2)
+        self.assertEqual(row_stats["wins"], 1)
+        self.assertEqual(row_stats["losses"], 1)
+        self.assertEqual(row_stats["win_rate"], 50.0)
+        self.assertEqual(game_filtered_users["total"], 1)
+        self.assertEqual(
+            game_filtered_users["users"][0]["username"],
+            "stats_player",
+        )
+        self.assertEqual(
+            game_filtered_users["users"][0]["match_stats"]["games"]["draughts"]["win_rate"],
+            100.0,
+        )
+        self.assertEqual(game_filtered_losers["total"], 1)
+        self.assertEqual(
+            game_filtered_losers["users"][0]["username"],
+            "stats_player",
+        )
+
+    def test_non_admin_cannot_view_player_stats(self):
+        with self.session_factory() as db:
+            player = db.get(models.User, self.player_id)
+            with self.assertRaises(HTTPException) as error:
+                main.admin_user_stats(self.player_id, user=player, db=db)
+
+        self.assertEqual(error.exception.status_code, 403)

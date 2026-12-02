@@ -326,15 +326,23 @@ select { min-height:44px; border-radius:8px; border:1px solid var(--border); bac
 .admin-users-intro h3 { margin:0 0 4px; font-size:24px; }
 .admin-users-intro p,.admin-user-member-since { color:var(--muted); font-size:14px; }
 .admin-users-count { color:var(--muted); font-size:13px; white-space:nowrap; }
-.admin-users-toolbar { margin-bottom:16px; }
-.admin-users-toolbar label { width:min(100%,520px); }
+.admin-users-toolbar { display:grid; grid-template-columns:minmax(200px,1.3fr) repeat(3,minmax(130px,.7fr)) auto; align-items:end; justify-content:stretch; gap:12px; margin-bottom:16px; }
+.admin-users-toolbar label { width:auto; min-width:0; }
 .admin-users-toolbar > span { color:var(--muted); font-size:13px; white-space:nowrap; }
 .admin-users-layout { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(300px,.8fr); gap:20px; align-items:start; }
 .admin-users-list,.admin-users-details-column { min-width:0; }
 .admin-users-table-scroll { width:100%; }
-.admin-users-table { min-width:870px; }
+.admin-users-table { min-width:1160px; }
+.admin-users-table th:nth-child(4),.admin-users-table td:nth-child(4),
+.admin-users-table th:nth-child(5),.admin-users-table td:nth-child(5),
+.admin-users-table th:nth-child(6),.admin-users-table td:nth-child(6),
+.admin-users-table th:nth-child(7),.admin-users-table td:nth-child(7) { text-align:right; font-variant-numeric:tabular-nums; }
 .admin-users-table td:first-child { white-space:normal; }
+.admin-users-table tbody tr { cursor:pointer; }
+.admin-users-table tbody tr:hover { background:#ffffff08; }
 .admin-users-table tr.selected { background:#ffffff08; }
+.admin-user-select { display:block; padding:0; border:0; background:transparent; color:var(--text); font:inherit; font-weight:700; text-align:left; cursor:pointer; }
+.admin-user-select:hover { text-decoration:underline; text-underline-offset:3px; }
 .admin-users-table td strong,.admin-user-identity { display:block; }
 .admin-users-table td strong { margin-bottom:2px; }
 .admin-user-identity { color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
@@ -355,6 +363,16 @@ select { min-height:44px; border-radius:8px; border:1px solid var(--border); bac
 .admin-user-wallet-summary > div { display:flex; min-width:0; flex-direction:column; gap:4px; padding:12px; border:1px solid var(--border); border-radius:10px; }
 .admin-user-wallet-summary span { color:var(--muted); font-size:11px; }
 .admin-user-wallet-summary strong { overflow-wrap:anywhere; font-size:15px; }
+.admin-player-performance { margin:20px 0; padding:16px; border:1px solid var(--border); border-radius:12px; }
+.admin-player-performance h4 { margin:0 0 14px; }
+.admin-player-performance h5 { margin:18px 0 10px; font-size:14px; }
+.admin-player-performance-stats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.admin-player-performance-stats > div { display:flex; min-width:0; flex-direction:column; gap:4px; padding:10px; border-radius:9px; background:#ffffff08; }
+.admin-player-performance-stats span { color:var(--muted); font-size:11px; }
+.admin-player-performance-stats strong { font-size:15px; }
+.admin-player-stats-error p { color:var(--danger); font-size:13px; }
+.admin-player-game-stats .admin-data-table { min-width:580px; }
+.admin-player-game-stats .admin-data-table td:first-child { white-space:normal; }
 .admin-user-edit-form { display:grid; gap:14px; }
 .admin-user-role-note { color:var(--muted); font-size:12px; line-height:1.45; }
 .admin-user-confirmation { margin-top:16px; padding:14px; border:1px solid #ff918766; border-radius:10px; background:#ff91870b; }
@@ -893,6 +911,7 @@ footer { border-top:1px solid var(--border); padding:32px 0 48px; color:var(--mu
   .admin-workspace-tabs { margin:20px 0; }
   .admin-workspace-tab { flex:1; padding:0 8px; font-size:14px; }
   .admin-users-intro,.admin-users-toolbar { align-items:stretch; flex-direction:column; }
+  .admin-users-toolbar { grid-template-columns:minmax(0,1fr); }
   .admin-users-toolbar label { width:100%; }
   .admin-users-count,.admin-users-toolbar > span { align-self:flex-start; }
   .admin-users-error { align-items:flex-start; flex-direction:column; gap:4px; }

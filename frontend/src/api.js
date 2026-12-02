@@ -160,10 +160,23 @@ export const requestWalletWithdrawal = (token, withdrawal) =>
     method: "POST",
     body: JSON.stringify(withdrawal),
   }, token);
-export const getAdminUsers = (token, search = "", limit = 25, offset = 0) => {
+export const getAdminUsers = (
+  token,
+  search = "",
+  limit = 25,
+  offset = 0,
+  gameId = "all",
+  minWinRate = "",
+  maxWinRate = "",
+) => {
   const params = new URLSearchParams({ search, limit: String(limit), offset: String(offset) });
+  if (gameId !== "all") params.set("game_id", gameId);
+  if (minWinRate !== "") params.set("min_win_rate", minWinRate);
+  if (maxWinRate !== "") params.set("max_win_rate", maxWinRate);
   return request(`/admin/users?${params}`, {}, token);
 };
+export const getAdminPlayerStats = (token, userId) =>
+  request(`/admin/users/${userId}/stats`, {}, token);
 export const updateAdminUser = (token, userId, changes) =>
   request(`/admin/users/${userId}`, {
     method: "PATCH",
