@@ -503,6 +503,16 @@ class PracticeRoomPrivacyTests(unittest.TestCase):
                 db,
             )
             asyncio.run(main.leave_practice_room(room["id"], invited, db))
+            waiting_game = main.get_practice_game(room["id"], host, db)
+            self.assertTrue(waiting_game["room_round"]["replacement_pending"])
+            self.assertEqual(
+                [player["user_id"] for player in waiting_game["room_round"]["players"]],
+                [host.id],
+            )
+            self.assertIn(
+                invited.id,
+                [player["user_id"] for player in waiting_game["state"]["players"]],
+            )
             joined = asyncio.run(
                 main.accept_room_invitation(invitation["id"], replacement, db)
             )

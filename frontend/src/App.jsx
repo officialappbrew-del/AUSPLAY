@@ -14,6 +14,7 @@ import {
 import { findDirectionalTarget, getGamepadDirection } from "./gamepadNavigation";
 import { mergeGameCatalogue } from "./gameCatalogue";
 import { filterRooms, getRoomAvailability, uniqueRooms } from "./roomDiscovery";
+import { isRoomPlayerPresent } from "./roomPlayerPresence";
 
 const formatNaira = (kobo = 0) => new Intl.NumberFormat("en-NG", {
   style: "currency",
@@ -2613,7 +2614,15 @@ function TurnElapsedTime({ startedAt }) {
   );
 }
 
-function ConfirmDialog({ title, message, confirmLabel, onConfirm, onCancel }) {
+function ConfirmDialog({
+  title,
+  message,
+  confirmLabel,
+  onConfirm,
+  onCancel,
+  confirmDisabled = false,
+  cancelDisabled = false,
+}) {
   const dialogRef = useRef(null);
 
   useEffect(() => {
@@ -2639,8 +2648,22 @@ function ConfirmDialog({ title, message, confirmLabel, onConfirm, onCancel }) {
       <h2 id="confirm-dialog-title">{title}</h2>
       <p id="confirm-dialog-message">{message}</p>
       <div className="confirm-dialog-actions">
-        <button className="link" type="button" onClick={onCancel}>Cancel</button>
-        <button className="btn" type="button" onClick={onConfirm}>{confirmLabel}</button>
+        <button
+          className="link"
+          type="button"
+          onClick={onCancel}
+          disabled={cancelDisabled}
+        >
+          Cancel
+        </button>
+        <button
+          className="btn"
+          type="button"
+          onClick={onConfirm}
+          disabled={confirmDisabled}
+        >
+          {confirmLabel}
+        </button>
       </div>
     </dialog>
   );
@@ -3815,19 +3838,25 @@ function BoardPlayerLabel({
   username = name,
   side,
   isTurn,
+  playerId,
+  roomRound,
   gameActive = true,
   turnStartedAt,
 }) {
+  const isPresent = playerId == null || isRoomPlayerPresent(roomRound, playerId);
+  const displayedName = isPresent ? name : "Open seat";
   return (
     <div className="board-player-label">
       <strong>
         <TurnIndicator
-          playerName={name}
-          isTurn={isTurn}
+          playerName={displayedName}
+          isTurn={isPresent && isTurn}
           gameActive={gameActive}
           turnStartedAt={turnStartedAt}
         />
-        <PlayerProfileLink username={username}>{name}</PlayerProfileLink>
+        <PlayerProfileLink username={isPresent ? username : null}>
+          {displayedName}
+        </PlayerProfileLink>
       </strong>
       <span>{side}</span>
     </div>
@@ -3853,7 +3882,10 @@ function ChessBoard({
   const boardRows = orientBoard180(state.board, boardRotated);
   const topPlayerColor = boardRotated ? "white" : "black";
   const bottomPlayerColor = boardRotated ? "black" : "white";
-  const activePlayer = players[state.turn_user_id === state.white_player_id ? "white" : "black"];
+  const activePlayerColor = state.turn_user_id === state.white_player_id ? "white" : "black";
+  const topPlayerId = state[`${topPlayerColor}_player_id`];
+  const bottomPlayerId = state[`${bottomPlayerColor}_player_id`];
+  const activePlayer = players[activePlayerColor];
   const glyphs = {
     K: "♔", Q: "♕", R: "♖", B: "♗", N: "♘", P: "♙",
     k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟",
@@ -3863,7 +3895,9 @@ function ChessBoard({
       move.from_x === selectedSquare.x && move.from_y === selectedSquare.y
     ))
     : [];
-  const result = state.status === "finished"
+  const result = game.room_round?.replacement_pending
+    ? "Waiting for a replacement player to join before play can continue."
+    : state.status === "finished"
     ? state.winner_user_id
       ? `${players[state.winner_user_id === state.white_player_id ? "white" : "black"]} wins by checkmate.`
       : `Draw${state.result ? ` (${state.result})` : ""}.`
@@ -3883,7 +3917,9 @@ function ChessBoard({
           name={game.player_display_names?.[topPlayerColor] || players[topPlayerColor]}
           username={players[topPlayerColor]}
           side={topPlayerColor === "white" ? "White" : "Black"}
-          isTurn={state.turn_user_id === state[`${topPlayerColor}_player_id`]}
+          isTurn={state.turn_user_id === topPlayerId}
+          playerId={topPlayerId}
+          roomRound={game.room_round}
           gameActive={state.status === "active"}
           turnStartedAt={game.turn_started_at}
         />
@@ -3904,7 +3940,12 @@ function ChessBoard({
                 })[piece.toLowerCase()]}`} ${"abcdefgh"[x]}${8 - y}`}
                 onClick={() => onSquareClick(x, y)}
                 loading={pendingSquare?.x === x && pendingSquare?.y === y}
-                disabled={actionPending || !viewer.is_turn || state.status !== "active"}
+                disabled={
+                  actionPending
+                  || !viewer.is_turn
+                  || state.status !== "active"
+                  || Boolean(game.room_round?.replacement_pending)
+                }
               >
                 {piece !== "." && (
                   <span className={`chess-piece ${piece === piece.toUpperCase() ? "white" : "black"}`}>
@@ -3919,7 +3960,9 @@ function ChessBoard({
           name={game.player_display_names?.[bottomPlayerColor] || players[bottomPlayerColor]}
           username={players[bottomPlayerColor]}
           side={bottomPlayerColor === "white" ? "White" : "Black"}
-          isTurn={state.turn_user_id === state[`${bottomPlayerColor}_player_id`]}
+          isTurn={state.turn_user_id === bottomPlayerId}
+          playerId={bottomPlayerId}
+          roomRound={game.room_round}
           gameActive={state.status === "active"}
           turnStartedAt={game.turn_started_at}
         />
@@ -5756,7 +5799,8 @@ function HomeApp() {
   const [activeGame, setActiveGame] = useState(null);
   const [gameConnectionStatus, setGameConnectionStatus] = useState("offline");
   const [confirmQuitGame, setConfirmQuitGame] = useState(false);
-  const [confirmLeaveRoom, setConfirmLeaveRoom] = useState(false);
+  const [confirmLeaveRoom, setConfirmLeaveRoom] = useState(null);
+  const [dismissedReplacementInviteKey, setDismissedReplacementInviteKey] = useState("");
   const [selectedRestartGameId, setSelectedRestartGameId] = useState("");
   const [soloGameOpen, setSoloGameOpen] = useState(false);
   const [soloGameId, setSoloGameId] = useState("draughts");
@@ -6471,19 +6515,43 @@ function HomeApp() {
       clearResumeContext(session?.username);
       setActiveGame(null);
       setWaitingRoomId(null);
-      await reloadRooms();
-      setNotice(result.status === "forfeited"
+      setConfirmLeaveRoom(null);
+      const leaveMessage = result.status === "forfeited"
         ? "You left the room. The match was awarded to the remaining player."
         : result.status === "continued_without_replacement"
           ? "You left the room. The staked match continues without a replacement."
           : result.closed
             ? "You left the room; it was closed because no players remained."
-            : "You left the practice room.");
+            : "You left the practice room.";
+      setNotice(leaveMessage);
+      try {
+        await reloadRooms();
+      } catch (error) {
+        setNotice(`${leaveMessage} Room list refresh failed: ${error.message}`);
+      }
     } catch (error) {
       setNotice(`Could not leave the practice room: ${error.message}`);
+      setConfirmLeaveRoom((current) => (
+        current ? { ...current, error: error.message } : current
+      ));
     } finally {
       setGameActionPending(false);
     }
+  }
+
+  function requestRoomLeave(roomId) {
+    if (!roomId || gameActionPending) return;
+    const room = rooms.find((candidate) => candidate.id === roomId);
+    setConfirmLeaveRoom({
+      roomId,
+      stakeKobo: activeGame?.room_id === roomId
+        ? activeGame.room_round?.stake_kobo || 0
+        : room?.stake_kobo || 0,
+      playerCount: activeGame?.room_id === roomId
+        ? activeGame.room_round?.players.length || 0
+        : room?.players || 0,
+      error: "",
+    });
   }
 
   function enterWaitingRoom(roomId) {
@@ -6984,6 +7052,17 @@ function HomeApp() {
 
   const playerOptions = ["draughts", "chess", "polo", "snooker"].includes(gameId) ? [2] : [2, 3, 4];
   const selectedGame = games.find((game) => game.id === selectedGameFilter);
+  const canInviteReplacement = Boolean(
+    activeGame?.room_round?.viewer_is_host
+    && (
+      activeGame.status === "finished"
+      || (activeGame.status === "active" && activeGame.room_round.stake_kobo === 0)
+    ),
+  );
+  const replacementInviteKey = activeGame
+    ? `${activeGame.room_id}:${activeGame.room_round?.round_number || 1}:${activeGame.status}`
+    : "";
+  const replacementInviteDismissed = dismissedReplacementInviteKey === replacementInviteKey;
   const filteredRooms = filterRooms(rooms, {
     search: roomSearch,
     gameId: roomGameFilter,
@@ -7428,7 +7507,15 @@ function HomeApp() {
         )
       )}
 
-      {notice && <p className="notice" role="status" aria-live="polite">{notice}</p>}
+      {notice && (
+        <p
+          className={gameFocus || roomFocus ? "toast-notification" : "notice"}
+          role="status"
+          aria-live="polite"
+        >
+          {notice}
+        </p>
+      )}
 
       {session && profileOpen && (
         <PlayerProfile
@@ -7913,7 +8000,8 @@ function HomeApp() {
             </ActionButton>
             <ActionButton
               className="link"
-              onClick={() => setConfirmLeaveRoom(true)}
+              onClick={() => requestRoomLeave(waitingRoom.id)}
+              disabled={gameActionPending}
             >
               Leave room
             </ActionButton>
@@ -8116,9 +8204,17 @@ function HomeApp() {
               >
                 {restartButtonLabel}
               </ActionButton>
+              {canInviteReplacement && replacementInviteDismissed && (
+                <ActionButton
+                  className="link"
+                  onClick={() => setDismissedReplacementInviteKey("")}
+                >
+                  {activeGame.status === "active" ? "Invite replacement" : "Invite player"}
+                </ActionButton>
+              )}
               <ActionButton
                 className="btn"
-                onClick={() => setConfirmLeaveRoom(true)}
+                onClick={() => requestRoomLeave(activeGame.room_id)}
                 disabled={gameActionPending}
               >
                 Leave room
@@ -8138,22 +8234,29 @@ function HomeApp() {
               </ActionButton>
             </div>
           </div>
-          {activeGame.room_round?.viewer_is_host
-            && (activeGame.status === "finished"
-              || (activeGame.status === "active" && activeGame.room_round.stake_kobo === 0)) && (
-              <div className="room-replacement-invite">
+          {canInviteReplacement && !replacementInviteDismissed && (
+            <div className="room-replacement-invite">
+              <div className="room-replacement-invite-heading">
                 <p>
                   {activeGame.status === "active"
                     ? "Invite a replacement. They can take the open seat after its player leaves."
                     : "Invite a new player for the next match. Everyone must agree before it starts."}
                 </p>
-                <RoomInvitationForm
-                  key={`active-${activeGame.room_id}`}
-                  token={session.token}
-                  roomId={activeGame.room_id}
-                />
+                <button
+                  className="link"
+                  type="button"
+                  onClick={() => setDismissedReplacementInviteKey(replacementInviteKey)}
+                >
+                  Cancel
+                </button>
               </div>
-            )}
+              <RoomInvitationForm
+                key={`active-${activeGame.room_id}`}
+                token={session.token}
+                roomId={activeGame.room_id}
+              />
+            </div>
+          )}
           {activeGame.game_id === "snooker" ? (
             activeGame.state.mode === "table" ? (
               <SnookerTable
@@ -8227,10 +8330,14 @@ function HomeApp() {
                   : activeGame.players.black}
                 side={draughtsBoardRotated ? "Red" : "Black"}
                 isTurn={activeGame.state.turn_user_id === (
-                  draughtsBoardRotated
-                    ? activeGame.state.red_player_id
-                    : activeGame.state.black_player_id
-                )}
+                    draughtsBoardRotated
+                      ? activeGame.state.red_player_id
+                      : activeGame.state.black_player_id
+                  )}
+                playerId={draughtsBoardRotated
+                  ? activeGame.state.red_player_id
+                  : activeGame.state.black_player_id}
+                roomRound={activeGame.room_round}
                 gameActive={activeGame.state.status === "active"}
                 turnStartedAt={activeGame.turn_started_at}
               />
@@ -8267,7 +8374,12 @@ function HomeApp() {
                         aria-label={`${piece === "." ? "Empty" : piece === "r" || piece === "R" ? "Red" : "Black"} square ${x + 1}, ${y + 1}${isCaptureSource ? " — capture required" : ""}`}
                         onClick={() => chooseSquare(x, y)}
                         loading={pendingSquare?.x === x && pendingSquare?.y === y}
-                        disabled={gameActionPending || !activeGame.viewer.is_turn || activeGame.status !== "active"}
+                        disabled={
+                          gameActionPending
+                          || !activeGame.viewer.is_turn
+                          || activeGame.status !== "active"
+                          || Boolean(activeGame.room_round?.replacement_pending)
+                        }
                       >
                         {piece !== "." && (
                           <span className={`piece ${piece.toLowerCase() === "r" ? "red-piece" : "black-piece"}${piece === "R" || piece === "B" ? " king" : ""}`}>
@@ -8288,10 +8400,14 @@ function HomeApp() {
                   : activeGame.players.red}
                 side={draughtsBoardRotated ? "Black" : "Red"}
                 isTurn={activeGame.state.turn_user_id === (
-                  draughtsBoardRotated
-                    ? activeGame.state.black_player_id
-                    : activeGame.state.red_player_id
-                )}
+                    draughtsBoardRotated
+                      ? activeGame.state.black_player_id
+                      : activeGame.state.red_player_id
+                  )}
+                playerId={draughtsBoardRotated
+                  ? activeGame.state.black_player_id
+                  : activeGame.state.red_player_id}
+                roomRound={activeGame.room_round}
                 gameActive={activeGame.state.status === "active"}
                 turnStartedAt={activeGame.turn_started_at}
               />
@@ -8302,6 +8418,8 @@ function HomeApp() {
                   ? activeGame.state.winner_user_id === activeGame.viewer.user_id
                     ? "You won!"
                     : "Match finished."
+                  : activeGame.room_round?.replacement_pending
+                    ? "Waiting for a replacement player to join before play can continue."
                   : activeGame.viewer.is_turn
                     ? "Your turn. Select one of your highlighted pieces, then a destination."
                     : `Waiting for ${activeGame.players[activeGame.state.turn_user_id === activeGame.state.red_player_id ? "red" : "black"]} to move.`}
@@ -8340,20 +8458,23 @@ function HomeApp() {
         </section>
       )}
 
-      {confirmLeaveRoom && (activeGame || waitingRoom) && (
+      {confirmLeaveRoom && (
         <ConfirmDialog
           title="Leave this practice room?"
-          message={activeGame?.room_round?.stake_kobo > 0
-            ? activeGame.room_round.players.length === 2
+          message={`${confirmLeaveRoom.stakeKobo > 0
+            ? confirmLeaveRoom.playerCount === 2
               ? "Leaving a two-player staked match forfeits the match to the other player."
               : "The staked match continues without you, and no replacement can join this round."
-            : "You will leave your seat. In an active free match, the room owner can invite a replacement to take it over."}
-          confirmLabel="Leave room"
-          onCancel={() => setConfirmLeaveRoom(false)}
-          onConfirm={() => {
-            setConfirmLeaveRoom(false);
-            const roomId = activeGame?.room_id || waitingRoom?.id;
-            if (roomId) leavePracticeRoom(roomId);
+            : "You will leave your seat. In an active free match, the room owner can invite a replacement to take it over."}${confirmLeaveRoom.error ? ` Could not leave: ${confirmLeaveRoom.error}` : ""}`}
+          confirmLabel={gameActionPending ? "Leaving..." : "Leave room"}
+          confirmDisabled={gameActionPending}
+          cancelDisabled={gameActionPending}
+          onCancel={() => {
+            if (!gameActionPending) setConfirmLeaveRoom(null);
+          }}
+          onConfirm={async () => {
+            const roomId = confirmLeaveRoom.roomId;
+            await leavePracticeRoom(roomId);
           }}
         />
       )}
