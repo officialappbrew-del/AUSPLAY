@@ -105,6 +105,8 @@ export const saveResponsiblePlaySettings = (token, breakReminderMinutes) =>
 export const getRooms = (token) => request("/rooms", {}, token);
 export const createPracticeRoom = (token, room) =>
   request("/rooms", { method: "POST", body: JSON.stringify(room) }, token);
+export const deletePracticeRoom = (token, roomId) =>
+  request(`/rooms/${roomId}`, { method: "DELETE" }, token);
 export const updatePracticeRoomStake = (token, roomId, stakeKobo) =>
   request(`/rooms/${roomId}/stake`, {
     method: "PATCH",

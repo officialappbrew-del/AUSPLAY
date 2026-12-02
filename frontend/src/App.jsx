@@ -2620,6 +2620,7 @@ function ConfirmDialog({
   confirmLabel,
   onConfirm,
   onCancel,
+  confirmClassName = "btn",
   confirmDisabled = false,
   cancelDisabled = false,
 }) {
@@ -2657,7 +2658,7 @@ function ConfirmDialog({
           Cancel
         </button>
         <button
-          className="btn"
+          className={confirmClassName}
           type="button"
           onClick={onConfirm}
           disabled={confirmDisabled}
@@ -5800,6 +5801,8 @@ function HomeApp() {
   const [gameConnectionStatus, setGameConnectionStatus] = useState("offline");
   const [confirmQuitGame, setConfirmQuitGame] = useState(false);
   const [confirmLeaveRoom, setConfirmLeaveRoom] = useState(null);
+  const [confirmDeleteRoom, setConfirmDeleteRoom] = useState(null);
+  const [deletingRoomId, setDeletingRoomId] = useState(null);
   const [dismissedReplacementInviteKey, setDismissedReplacementInviteKey] = useState("");
   const [selectedRestartGameId, setSelectedRestartGameId] = useState("");
   const [soloGameOpen, setSoloGameOpen] = useState(false);
@@ -6537,6 +6540,38 @@ function HomeApp() {
     } finally {
       setGameActionPending(false);
     }
+  }
+
+  async function deletePracticeRoomFromList(roomToDelete) {
+    const { id: roomId, name: roomNameToDelete } = roomToDelete;
+    setDeletingRoomId(roomId);
+    setNotice("");
+    try {
+      await api.deletePracticeRoom(session.token, roomId);
+      setConfirmDeleteRoom(null);
+      setRooms((currentRooms) => currentRooms.filter((room) => room.id !== roomId));
+      const deleteMessage = `Practice room "${roomNameToDelete}" deleted.`;
+      setNotice(deleteMessage);
+      try {
+        await reloadRooms();
+      } catch (error) {
+        setNotice(`${deleteMessage} Room list refresh failed: ${error.message}`);
+      }
+    } catch (error) {
+      setNotice(`Could not delete the practice room: ${error.message}`);
+      setConfirmDeleteRoom((current) => (
+        current?.id === roomId ? { ...current, error: error.message } : current
+      ));
+    } finally {
+      setDeletingRoomId(null);
+    }
+  }
+
+  function requestRoomDeletion(room) {
+    if (room.game_status === "active" || !room.viewer_is_host || deletingRoomId !== null) {
+      return;
+    }
+    setConfirmDeleteRoom({ id: room.id, name: room.name, error: "" });
   }
 
   function requestRoomLeave(roomId) {
@@ -7508,13 +7543,21 @@ function HomeApp() {
       )}
 
       {notice && (
-        <p
-          className={gameFocus || roomFocus ? "toast-notification" : "notice"}
+        <div
+          className={`${gameFocus || roomFocus ? "toast-notification" : "notice"} dismissible-notice`}
           role="status"
           aria-live="polite"
         >
-          {notice}
-        </p>
+          <span>{notice}</span>
+          <button
+            className="notice-dismiss"
+            type="button"
+            aria-label="Dismiss message"
+            onClick={() => setNotice("")}
+          >
+            ×
+          </button>
+        </div>
       )}
 
       {session && profileOpen && (
@@ -7889,6 +7932,15 @@ function HomeApp() {
                         onClick={() => setReportRoomId(reportRoomId === room.id ? null : room.id)}
                       >
                         {reportRoomId === room.id ? "Cancel" : "Report"}
+                      </ActionButton>
+                    )}
+                    {session && room.viewer_is_host && room.game_status !== "active" && (
+                      <ActionButton
+                        className="link admin-danger"
+                        onClick={() => requestRoomDeletion(room)}
+                        disabled={deletingRoomId !== null}
+                      >
+                        Delete
                       </ActionButton>
                     )}
                   </div>
@@ -8476,6 +8528,21 @@ function HomeApp() {
             const roomId = confirmLeaveRoom.roomId;
             await leavePracticeRoom(roomId);
           }}
+        />
+      )}
+
+      {confirmDeleteRoom && (
+        <ConfirmDialog
+          title="Delete this practice room?"
+          message={`"${confirmDeleteRoom.name}" will be removed from room listings for everyone. Its saved match history and completed settlement records will be retained. Active games cannot be deleted.${confirmDeleteRoom.error ? ` Could not delete: ${confirmDeleteRoom.error}` : ""}`}
+          confirmLabel={deletingRoomId === confirmDeleteRoom.id ? "Deleting..." : "Delete room"}
+          confirmClassName="btn admin-danger"
+          confirmDisabled={deletingRoomId === confirmDeleteRoom.id}
+          cancelDisabled={deletingRoomId === confirmDeleteRoom.id}
+          onCancel={() => {
+            if (deletingRoomId !== confirmDeleteRoom.id) setConfirmDeleteRoom(null);
+          }}
+          onConfirm={() => deletePracticeRoomFromList(confirmDeleteRoom)}
         />
       )}
 

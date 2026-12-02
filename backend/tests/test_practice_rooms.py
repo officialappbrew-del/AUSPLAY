@@ -216,6 +216,85 @@ class PracticeRoomPrivacyTests(unittest.TestCase):
         self.assertNotIn(private_room["id"], listed_room_ids)
         self.assertIn(public_room["id"], listed_room_ids)
 
+    def test_owner_can_delete_finished_room_without_erasing_game_history(self):
+        with self.session_factory() as db:
+            host = db.get(models.User, self.host_id)
+            invited = db.get(models.User, self.invited_id)
+            room = main.create_practice_room(
+                main.PracticeRoomCreate(
+                    game_id="ludo",
+                    name="Finished room",
+                    max_players=4,
+                    is_public=True,
+                ),
+                host,
+                db,
+            )
+            asyncio.run(main.join_practice_room(room["id"], invited, db))
+            game = db.scalar(
+                select(models.LudoGame).where(
+                    models.LudoGame.room_id == room["id"]
+                )
+            )
+            game.status = "finished"
+            game.state = {
+                **game.state,
+                "status": "finished",
+                "winner_user_id": host.id,
+            }
+            db.commit()
+            invitation = main.invite_player_to_practice_room(
+                room["id"],
+                main.PracticeRoomInvitationCreate(username="outsider"),
+                host,
+                db,
+            )
+
+            with self.assertRaises(HTTPException) as not_host:
+                asyncio.run(main.delete_practice_room(room["id"], invited, db))
+            self.assertEqual(not_host.exception.status_code, 403)
+
+            deleted = asyncio.run(
+                main.delete_practice_room(room["id"], host, db)
+            )
+            stored_room = db.get(models.PracticeRoom, room["id"])
+            stored_game = db.get(models.LudoGame, game.id)
+            stored_invitation = db.get(
+                models.PracticeRoomInvitation, invitation["id"]
+            )
+            listed_room_ids = {
+                listed["id"] for listed in main.practice_rooms(None, db)
+            }
+
+        self.assertTrue(deleted["deleted"])
+        self.assertIsNotNone(stored_room.closed_at)
+        self.assertEqual(stored_game.status, "finished")
+        self.assertEqual(stored_invitation.status, "expired")
+        self.assertNotIn(room["id"], listed_room_ids)
+
+    def test_owner_cannot_delete_active_room(self):
+        with self.session_factory() as db:
+            host = db.get(models.User, self.host_id)
+            invited = db.get(models.User, self.invited_id)
+            room = main.create_practice_room(
+                main.PracticeRoomCreate(
+                    game_id="draughts",
+                    name="Active room",
+                    max_players=2,
+                    is_public=True,
+                ),
+                host,
+                db,
+            )
+            asyncio.run(main.join_practice_room(room["id"], invited, db))
+
+            with self.assertRaises(HTTPException) as error:
+                asyncio.run(main.delete_practice_room(room["id"], host, db))
+            stored_room = db.get(models.PracticeRoom, room["id"])
+
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertIsNone(stored_room.closed_at)
+
     def test_private_room_invitation_notifies_and_allows_joining(self):
         with self.session_factory() as db:
             host = db.get(models.User, self.host_id)

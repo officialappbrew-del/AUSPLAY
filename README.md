@@ -84,7 +84,9 @@ or an empty room is closed. In a free active match, the owner can invite a repla
 who takes over the vacated seat and its current game progress. Active staked matches do
 not allow replacements: a two-player departure forfeits to the opponent, while a
 multiplayer match continues without the departing player. The owner may invite new
-players after a match ends for the next rematch.
+players after a match ends for the next rematch. Owners can remove rooms that are not
+currently active; removal hides the room from listings while retaining match history and
+settlement records.
 
 The Virtual Games section offers timed prediction rounds. Players can select outcomes across
 rounds, enter one stake, and submit an accumulator; the stake is moved from available to locked

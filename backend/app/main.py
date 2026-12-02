@@ -2609,6 +2609,45 @@ def create_practice_room(
     }
 
 
+@app.delete("/rooms/{room_id}")
+async def delete_practice_room(
+    room_id: int,
+    user: models.User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    room = db.scalar(
+        select(models.PracticeRoom)
+        .where(models.PracticeRoom.id == room_id)
+        .with_for_update()
+    )
+    if room is None or room.closed_at is not None:
+        raise HTTPException(404, "Practice room not found")
+    if room.host_user_id != user.id:
+        raise HTTPException(403, "Only the room host can delete this room")
+
+    game_model = HISTORICAL_GAME_MODELS[room.game_id]
+    game = db.scalar(
+        select(game_model)
+        .where(game_model.room_id == room.id)
+        .with_for_update()
+    )
+    if game is not None and game.status == "active":
+        raise HTTPException(409, "An active game cannot be deleted")
+
+    room.closed_at = models.now()
+    db.execute(
+        update(models.PracticeRoomInvitation)
+        .where(
+            models.PracticeRoomInvitation.room_id == room.id,
+            models.PracticeRoomInvitation.status == "pending",
+        )
+        .values(status="expired", responded_at=models.now())
+    )
+    db.commit()
+    await room_updates.publish(room.id, game.version if game is not None else 0)
+    return {"room_id": room.id, "deleted": True}
+
+
 @app.patch("/rooms/{room_id}/stake")
 async def update_practice_room_stake(
     room_id: int,
