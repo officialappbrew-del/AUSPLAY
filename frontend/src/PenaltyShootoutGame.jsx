@@ -11,6 +11,13 @@ import {
 const GOAL = { x: 450, y: 190 };
 const BALL = { x: 450, y: 440 };
 const SHOT_ANIMATION_MS = 650;
+const AIM_LANES = [-1, 0, 1];
+
+function aimTargetLabel(xLane, yLane) {
+  const vertical = yLane < 0 ? "High" : yLane > 0 ? "Low" : "Middle";
+  const horizontal = xLane < 0 ? "left" : xLane > 0 ? "right" : "center";
+  return `${vertical} ${horizontal}`;
+}
 
 export default function PenaltyShootoutGame({ playerName = "You", onClose }) {
   const [game, setGame] = useState(createPenaltyShootout);
@@ -75,6 +82,7 @@ export default function PenaltyShootoutGame({ playerName = "You", onClose }) {
     let frameId = 0;
     let previousShootPressed = true;
     let activeIndex = null;
+    let stickWasActive = false;
 
     function setConnectedController(gamepad) {
       activeIndex = gamepad?.index ?? null;
@@ -92,6 +100,7 @@ export default function PenaltyShootoutGame({ playerName = "You", onClose }) {
         .find((gamepad) => gamepad?.connected);
       setConnectedController(remaining);
       previousShootPressed = false;
+      stickWasActive = false;
     }
 
     function pollGamepad() {
@@ -105,13 +114,16 @@ export default function PenaltyShootoutGame({ playerName = "You", onClose }) {
       if (gamepad) {
         if (gamepad.index !== activeIndex) setConnectedController(gamepad);
         const [horizontal = 0, vertical = 0] = gamepad.axes;
-        const nextAim = aimFromAxes(
-          Math.abs(horizontal) < 0.18 ? 0 : horizontal,
-          Math.abs(vertical) < 0.18 ? 0 : vertical,
-        );
-        if (nextAim.x !== aimRef.current.x || nextAim.y !== aimRef.current.y) {
-          updateAim(nextAim);
+        const stickIsActive = Math.max(Math.abs(horizontal), Math.abs(vertical)) >= 0.18;
+        if (stickIsActive) {
+          const nextAim = aimFromAxes(horizontal, vertical);
+          if (nextAim.x !== aimRef.current.x || nextAim.y !== aimRef.current.y) {
+            updateAim(nextAim);
+          }
+        } else if (stickWasActive) {
+          updateAim({ x: 0, y: 0 });
         }
+        stickWasActive = stickIsActive;
 
         const shootPressed = Boolean(gamepad.buttons[0]?.pressed);
         if (shootPressed && !previousShootPressed) shootRef.current?.();
@@ -119,6 +131,7 @@ export default function PenaltyShootoutGame({ playerName = "You", onClose }) {
       } else {
         if (activeIndex !== null) setConnectedController(null);
         previousShootPressed = false;
+        stickWasActive = false;
       }
 
       frameId = window.requestAnimationFrame(pollGamepad);
@@ -208,7 +221,7 @@ export default function PenaltyShootoutGame({ playerName = "You", onClose }) {
               <span aria-hidden="true" />
               {controller
                 ? `Connected: ${controller}`
-                : "Connect by USB/Bluetooth and press a pad button"}
+                : "Controller optional · keyboard or touch controls"}
             </div>
           </div>
 
@@ -216,7 +229,7 @@ export default function PenaltyShootoutGame({ playerName = "You", onClose }) {
             ref={fieldRef}
             className="penalty-field"
             viewBox="0 0 900 520"
-            role="img"
+            role="group"
             aria-label="Football penalty shootout. Aim at the goal and shoot."
             tabIndex={0}
           >
@@ -290,11 +303,40 @@ export default function PenaltyShootoutGame({ playerName = "You", onClose }) {
             <path d="M450 445l-7 11 8 10-4-9 10-5z" fill="#1b2832" />
           </svg>
 
+          <div className="penalty-touch-aim" role="group" aria-label="Touch aiming targets">
+            <span>Tap a target to aim</span>
+            <div className="penalty-touch-grid">
+              {AIM_LANES.map((yLane) => AIM_LANES.map((xLane) => {
+                const target = { x: xLane, y: yLane };
+                const label = aimTargetLabel(xLane, yLane);
+                const isSelected = aim.x === xLane && aim.y === yLane;
+                return (
+                  <button
+                    aria-label={`Aim ${label}`}
+                    aria-pressed={isSelected}
+                    className={isSelected ? "selected" : ""}
+                    disabled={Boolean(flight) || game.status !== "active"}
+                    key={`${xLane}:${yLane}`}
+                    onClick={() => {
+                      updateAim(target);
+                      setNotice("");
+                    }}
+                    type="button"
+                  >
+                    {label}
+                  </button>
+                );
+              }))}
+            </div>
+            <small>Then tap Shoot.</small>
+          </div>
+
           <div className="penalty-controls">
             <div className="penalty-control-copy">
               <strong>{flight ? "Shot in flight…" : notice || "Aim for an open corner and take your shot."}</strong>
               <span>Controller: left stick to aim · ✕ / A to shoot</span>
               <span>Keyboard: arrows or WASD to aim · Space to shoot · R to restart</span>
+              <span>Touch: tap a target above, then tap Shoot</span>
             </div>
             <div className="penalty-action-buttons">
               {game.status === "active" && (

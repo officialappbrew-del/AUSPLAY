@@ -484,8 +484,15 @@ textarea { width:100%; min-height:96px; resize:vertical; border-radius:8px; bord
 .penalty-controller-status { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:12px; text-align:right; overflow-wrap:anywhere; }
 .penalty-controller-status span { flex:0 0 9px; width:9px; height:9px; border-radius:50%; background:#87919c; }
 .penalty-controller-status.connected span { background:#73c78c; box-shadow:0 0 0 3px #73c78c35; }
-.penalty-field { display:block; width:100%; aspect-ratio:900 / 520; border:1px solid #6c9075; border-radius:12px; outline:none; touch-action:none; }
+.penalty-field { display:block; width:100%; aspect-ratio:900 / 520; border:1px solid #6c9075; border-radius:12px; outline:none; }
 .penalty-field:focus-visible { box-shadow:0 0 0 3px var(--accent); }
+.penalty-touch-aim { display:none; gap:8px; margin-top:14px; }
+.penalty-touch-aim > span { color:var(--text); font-size:14px; font-weight:700; }
+.penalty-touch-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+.penalty-touch-grid button { min-height:48px; border:1px solid var(--border-strong); border-radius:8px; padding:8px 4px; background:var(--surface-raised); color:var(--text); cursor:pointer; font:inherit; font-size:13px; touch-action:manipulation; }
+.penalty-touch-grid button[aria-pressed="true"] { border-color:#ffe27a; background:#ffe27a22; color:#ffe27a; box-shadow:inset 0 0 0 1px #ffe27a; }
+.penalty-touch-grid button:disabled { cursor:not-allowed; opacity:.55; }
+.penalty-touch-aim small { color:var(--muted); font-size:12px; }
 .penalty-ball { fill:#fffdf0; stroke:#273342; stroke-width:2; }
 .penalty-ball.flying { transform-box:fill-box; transform-origin:center; animation:penalty-ball-flight 650ms cubic-bezier(.15,.7,.25,1) forwards; }
 @keyframes penalty-ball-flight { to { transform:translate(var(--flight-x),var(--flight-y)) scale(.55); } }
@@ -853,6 +860,7 @@ footer { border-top:1px solid var(--border); padding:32px 0 48px; color:var(--mu
   .game-card-action { min-height:38px; margin-top:12px; font-size:13px; }
   .penalty-scorebar { align-items:flex-start; flex-direction:column; }
   .penalty-controller-status { text-align:left; }
+  .penalty-touch-aim { display:grid; }
   .penalty-controls { align-items:stretch; flex-direction:column; }
   .penalty-action-buttons button { width:100%; }
   .section-heading { display:block; }
@@ -990,6 +998,9 @@ footer { border-top:1px solid var(--border); padding:32px 0 48px; color:var(--mu
     padding:14px;
     border-color:#526779;
     box-shadow:0 8px 32px #0009;
+  }
+  @media (any-pointer:coarse) {
+    .penalty-touch-aim { display:grid; }
   }
   .selected-game-options > div:first-child { display:grid; gap:4px; }
   .selected-game-options .eyebrow { margin:0; }

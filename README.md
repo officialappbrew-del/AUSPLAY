@@ -30,9 +30,10 @@ practice.
 
 The Football Penalty Shootout is a local, solo controller prototype. In a supported desktop
 browser, connect a DualSense pad by USB or Bluetooth; use the left stick to aim and Cross/A
-to shoot. Arrow keys or WASD aim, Space shoots, and R restarts after five kicks. Controller
-availability depends on the browser and operating system. This prototype is not a PS5 game,
-does not support multiplayer, and does not use wagers or payouts.
+to shoot. On phones or tablets, tap a target in the on-screen 3-by-3 aim grid, then tap Shoot.
+Arrow keys or WASD aim, Space shoots, and R restarts after five kicks. Controller availability
+depends on the browser and operating system. This prototype is not a PS5 game, does not support
+multiplayer, and does not use wagers or payouts.
 
 For production deployment, follow [DEPLOYMENT.md](./DEPLOYMENT.md).
 
