@@ -4,9 +4,10 @@ from app.main import games
 
 
 class GameCatalogueTests(unittest.TestCase):
-    def test_ps5_is_listed_as_a_non_playable_platform(self):
-        ps5 = next(game for game in games() if game["id"] == "ps5")
+    def test_dualsense_controller_is_described_as_a_way_to_play_ausplay_games(self):
+        controller = next(game for game in games() if game["id"] == "ps5")
 
-        self.assertEqual(ps5["name"], "PS5")
-        self.assertFalse(ps5["playable"])
-        self.assertIn("not playable yet", ps5["description"])
+        self.assertEqual(controller["name"], "DualSense Controller")
+        self.assertFalse(controller["playable"])
+        self.assertIn("AusPlay games", controller["description"])
+        self.assertIn("browser", controller["description"])

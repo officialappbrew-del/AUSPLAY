@@ -326,7 +326,7 @@ alembic upgrade head
 uvicorn app.main:app --reload
 ```
 
-Start the frontend from `frontend/`:
+Start the frontend from `frontend/`
 
 ```powershell
 npm install

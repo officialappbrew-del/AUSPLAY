@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import * as api from "./api";
 import GolfGame from "./GolfGame";
 import PoloGame from "./PoloGame";
+import PenaltyShootoutGame from "./PenaltyShootoutGame";
 import { SnookerScorecard, SnookerTable } from "./SnookerGame";
 import { verifyLudoProof } from "./fairness";
 import {
@@ -51,6 +52,7 @@ const RESUMABLE_SOLO_GAME_IDS = new Set([
   "draughts",
   "golf",
   "ludo",
+  "penalty-shootout",
   "polo",
   "snooker",
   "whot",
@@ -218,11 +220,11 @@ function ActionButton({ loading = false, disabled = false, onClick, children, ..
   );
 }
 
-function ControllerNavigation() {
+function ControllerNavigation({ disabled = false }) {
   const [connected, setConnected] = useState(false);
 
   useEffect(() => {
-    if (typeof navigator.getGamepads !== "function") return undefined;
+    if (disabled || typeof navigator.getGamepads !== "function") return undefined;
 
     let animationFrame = null;
     let gamepadIndex = null;
@@ -320,9 +322,9 @@ function ControllerNavigation() {
       window.removeEventListener("gamepaddisconnected", onDisconnected);
       if (animationFrame !== null) window.cancelAnimationFrame(animationFrame);
     };
-  }, []);
+  }, [disabled]);
 
-  if (!connected) return null;
+  if (disabled || !connected) return null;
   return (
     <div className="gamepad-help" role="status" aria-live="polite">
       Controller connected · D-pad/stick to move · ✕ / A to select
@@ -5509,11 +5511,19 @@ const INITIAL_GAMES = [
   { id: "ludo", name: "Ludo", players: "2-4", playable: true },
   { id: "polo", name: "Polo", players: "2", playable: true },
   {
+    id: "penalty-shootout",
+    name: "Football",
+    players: "1",
+    playable: true,
+    soloOnly: true,
+    description: "Aim with a DualSense controller or keyboard in this local practice prototype.",
+  },
+  {
     id: "ps5",
-    name: "PS5",
-    players: "TBD",
+    name: "DualSense Controller",
+    players: "1",
     playable: false,
-    description: "PlayStation 5 support is planned, but not playable yet.",
+    description: "Connect a DualSense controller to your computer to play AusPlay games in your browser.",
   },
   { id: "snooker", name: "Snooker", players: "2", playable: true },
   { id: "whot", name: "Whot", players: "2-4", playable: true },
@@ -5525,6 +5535,7 @@ const GAME_DESCRIPTIONS = {
   golf: "Aim, choose your club and master a physics-driven nine-hole course.",
   ludo: "Race your tokens home with fair server-rolled dice.",
   polo: "Ride, swing your mallet, and score in a real-time Polo match.",
+  "penalty-shootout": "Take five penalty kicks using a DualSense controller or keyboard.",
   snooker: "Aim, control power and pot balls in a best-of-three match.",
   whot: "Match suits, play action cards, and empty your hand.",
 };
@@ -7131,7 +7142,7 @@ function HomeApp() {
 
   return (
     <div id="home" className={`page${showSelectedGameOptions && selectedGame ? " has-mobile-game-options" : ""}${gameFocus ? " game-focus" : ""}${roomFocus ? " room-focus" : ""}${practiceRoomsFocus ? " practice-rooms-focus" : ""}${predictionFocus ? " prediction-focus" : ""}${adminFocus ? " admin-focus" : ""}`}>
-      <ControllerNavigation />
+      <ControllerNavigation disabled={Boolean(soloGameOpen || activeGame)} />
       <nav className="site-nav">
         <span className="logo">Aus<b>Play</b></span>
         <div className="primary-nav" aria-label="Main navigation">
@@ -7263,7 +7274,7 @@ function HomeApp() {
             <article
               className={`card game-card${g.playable ? " selectable" : ""}${selectedGameFilter === g.id ? " selected" : ""}`}
               key={g.id}
-              aria-label={`${g.name}${g.playable ? `, ${g.players} players` : ", coming soon"}`}
+              aria-label={`${g.name}${g.soloOnly ? ", solo controller prototype" : g.playable ? `, ${g.players} players` : ", coming soon"}`}
             >
               <div className="game-card-art" aria-hidden="true">
                 {GAME_ARTWORK[g.id] ? (
@@ -7273,21 +7284,23 @@ function HomeApp() {
                 )}
               </div>
               <span className={`game-availability ${g.playable ? "ready" : ""}`}>
-                {g.playable ? "Playable now" : "Coming soon"}
+                {g.soloOnly ? "Controller prototype" : g.playable ? "Playable now" : "Coming soon"}
               </span>
               <div className="game-card-copy">
                 <h3>{g.name}</h3>
                 <span className="game-player-count">
-                  {g.playable ? `${g.players} players` : "Not playable yet"}
+                  {g.soloOnly ? "Solo practice" : g.playable ? `${g.players} players` : "Not playable yet"}
                 </span>
                 <p>{g.description || GAME_DESCRIPTIONS[g.id] || "Explore this practice game."}</p>
               </div>
               <ActionButton
                 className={g.playable ? "game-card-action" : "game-card-action unavailable"}
-                onClick={g.playable ? () => selectGame(g) : undefined}
+                onClick={g.playable ? () => (
+                  g.soloOnly ? openSoloGame(g.id) : selectGame(g)
+                ) : undefined}
                 disabled={!g.playable}
               >
-                {g.playable ? "Play" : "Coming soon"}
+                {g.soloOnly ? "Play solo" : g.playable ? "Play" : "Coming soon"}
               </ActionButton>
             </article>
           ))}
@@ -7390,7 +7403,12 @@ function HomeApp() {
       )}
 
       {session && soloGameOpen && (
-        soloGameId === "draughts" ? (
+        soloGameId === "penalty-shootout" ? (
+          <PenaltyShootoutGame
+            playerName={session.display_name || session.username}
+            onClose={quitSoloGame}
+          />
+        ) : soloGameId === "draughts" ? (
           <SoloDraughts
             token={session.token}
             username={session.username}
@@ -7545,7 +7563,7 @@ function HomeApp() {
                 setRoomGameFilter(e.target.value);
                 setShowSelectedGameOptions(false);
               }}>
-                {games.filter((game) => game.playable).map((game) => (
+                {games.filter((game) => game.playable && !game.soloOnly).map((game) => (
                   <option key={game.id} value={game.id}>{game.name}</option>
                 ))}
               </select>
@@ -7650,7 +7668,7 @@ function HomeApp() {
               }}
             >
               <option value="all">All games</option>
-              {games.filter((game) => game.playable).map((game) => (
+              {games.filter((game) => game.playable && !game.soloOnly).map((game) => (
                 <option key={game.id} value={game.id}>{game.name}</option>
               ))}
             </select>

@@ -28,6 +28,12 @@ best-of-three frame scorecard; players enter their frame points in turn, and the
 two frame wins takes the match. Polo and Snooker scorecard results are self-reported for friendly
 practice.
 
+The Football Penalty Shootout is a local, solo controller prototype. In a supported desktop
+browser, connect a DualSense pad by USB or Bluetooth; use the left stick to aim and Cross/A
+to shoot. Arrow keys or WASD aim, Space shoots, and R restarts after five kicks. Controller
+availability depends on the browser and operating system. This prototype is not a PS5 game,
+does not support multiplayer, and does not use wagers or payouts.
+
 For production deployment, follow [DEPLOYMENT.md](./DEPLOYMENT.md).
 
 The first game uses forward-moving men that may capture backwards, flying kings, mandatory

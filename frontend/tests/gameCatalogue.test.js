@@ -6,7 +6,7 @@ test("keeps local platform cards when the server game list is stale", () => {
   const serverGames = [{ id: "chess", name: "Chess", playable: true }];
   const localGames = [
     { id: "chess", name: "Chess", playable: true },
-    { id: "ps5", name: "PS5", playable: false },
+    { id: "ps5", name: "DualSense Controller", playable: false },
   ];
 
   assert.deepEqual(mergeGameCatalogue(serverGames, localGames), [
@@ -16,7 +16,22 @@ test("keeps local platform cards when the server game list is stale", () => {
 });
 
 test("does not duplicate a platform card already returned by the server", () => {
-  const serverGames = [{ id: "ps5", name: "PS5", playable: false }];
+  const serverGames = [{ id: "ps5", name: "DualSense Controller", playable: false }];
 
   assert.deepEqual(mergeGameCatalogue(serverGames, serverGames), serverGames);
+});
+
+test("keeps local solo-only games without advertising them as room games", () => {
+  const serverGames = [{ id: "golf", name: "Golf", playable: true }];
+  const localGames = [
+    { id: "golf", name: "Golf", playable: true },
+    { id: "penalty-shootout", name: "Football Penalty Shootout", playable: true, soloOnly: true },
+    { id: "ps5", name: "DualSense Controller", playable: false },
+  ];
+
+  assert.deepEqual(mergeGameCatalogue(serverGames, localGames), [
+    ...serverGames,
+    localGames[1],
+    localGames[2],
+  ]);
 });

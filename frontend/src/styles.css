@@ -474,6 +474,42 @@ textarea { width:100%; min-height:96px; resize:vertical; border-radius:8px; bord
 .draughts-capture-hint strong { color:var(--text); }
 .ludo-player-heading h3,.whot-player > strong { display:flex; align-items:center; gap:6px; }
 .golf-layout { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(280px,1fr); gap:20px; align-items:start; }
+.penalty-game-layout { display:grid; grid-template-columns:minmax(0,1.65fr) minmax(240px,.75fr); gap:20px; align-items:start; }
+.penalty-pitch-card,.penalty-scorecard { min-width:0; padding:16px; }
+.penalty-scorebar { display:flex; justify-content:space-between; align-items:center; gap:16px; margin-bottom:12px; }
+.penalty-scorebar > div:first-child { display:grid; gap:5px; }
+.penalty-score-label { color:var(--muted); font-size:14px; }
+.penalty-scorebar strong { font-size:24px; font-variant-numeric:tabular-nums; }
+.penalty-scorebar strong small { color:var(--muted); font-size:11px; letter-spacing:.08em; }
+.penalty-controller-status { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:12px; text-align:right; overflow-wrap:anywhere; }
+.penalty-controller-status span { flex:0 0 9px; width:9px; height:9px; border-radius:50%; background:#87919c; }
+.penalty-controller-status.connected span { background:#73c78c; box-shadow:0 0 0 3px #73c78c35; }
+.penalty-field { display:block; width:100%; aspect-ratio:900 / 520; border:1px solid #6c9075; border-radius:12px; outline:none; touch-action:none; }
+.penalty-field:focus-visible { box-shadow:0 0 0 3px var(--accent); }
+.penalty-ball { fill:#fffdf0; stroke:#273342; stroke-width:2; }
+.penalty-ball.flying { transform-box:fill-box; transform-origin:center; animation:penalty-ball-flight 650ms cubic-bezier(.15,.7,.25,1) forwards; }
+@keyframes penalty-ball-flight { to { transform:translate(var(--flight-x),var(--flight-y)) scale(.55); } }
+.penalty-keeper { transition:transform 300ms ease-out; }
+.penalty-controls { display:flex; justify-content:space-between; align-items:center; gap:16px; margin-top:14px; }
+.penalty-control-copy { display:grid; gap:5px; min-width:0; }
+.penalty-control-copy strong { color:var(--text); }
+.penalty-control-copy span,.penalty-scorecard > p { color:var(--muted); font-size:13px; line-height:1.45; }
+.penalty-action-buttons { flex:0 0 auto; }
+.penalty-action-buttons button:disabled { cursor:wait; opacity:.65; }
+.penalty-scorecard h3 { margin:0 0 10px; }
+.penalty-scorecard > p { margin:0 0 18px; }
+.penalty-shot-track { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; margin:18px 0; }
+.penalty-shot-dot { display:grid; place-items:center; aspect-ratio:1; max-width:48px; border:1px solid var(--border-strong); border-radius:50%; color:var(--muted); font-weight:700; }
+.penalty-shot-dot.goal { border-color:#73c78c; background:#73c78c22; color:#8ee3a5; }
+.penalty-shot-dot.saved { border-color:#e06a5f; background:#e06a5f22; color:#ff9e95; }
+.penalty-totals { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+.penalty-totals div { display:grid; gap:5px; padding:10px; border-radius:8px; background:var(--surface-raised); }
+.penalty-totals span { color:var(--muted); font-size:11px; }
+.penalty-totals strong { font-size:21px; font-variant-numeric:tabular-nums; }
+.penalty-scorecard .penalty-last-result { margin:18px 0 0; font-weight:700; }
+.penalty-last-result.goal { color:#8ee3a5; }
+.penalty-last-result.saved { color:#ff9e95; }
+.penalty-scorecard .penalty-prototype-note { margin:18px 0 0; padding-top:12px; border-top:1px solid var(--border); font-size:12px; }
 .golf-course-card { min-width:0; padding:16px; }
 .golf-course-heading { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:12px; }
 .golf-course-heading h3 { margin:0; }
@@ -779,6 +815,7 @@ footer { border-top:1px solid var(--border); padding:32px 0 48px; color:var(--mu
 .room-lobby-card > .room-join { margin-top:20px; }
 @media (max-width:1000px) {
   .admin-users-layout { grid-template-columns:minmax(0,1fr); }
+  .penalty-game-layout { grid-template-columns:minmax(0,1fr); }
 }
 @media (max-width:720px) {
   .page { padding:0 16px calc(88px + env(safe-area-inset-bottom,0px)); }
@@ -814,6 +851,10 @@ footer { border-top:1px solid var(--border); padding:32px 0 48px; color:var(--mu
   .games-section .game-card p { font-size:12px; line-height:1.35; }
   .game-player-count { font-size:11px; }
   .game-card-action { min-height:38px; margin-top:12px; font-size:13px; }
+  .penalty-scorebar { align-items:flex-start; flex-direction:column; }
+  .penalty-controller-status { text-align:left; }
+  .penalty-controls { align-items:stretch; flex-direction:column; }
+  .penalty-action-buttons button { width:100%; }
   .section-heading { display:block; }
   .section-note { margin-top:14px; }
   .profile-heading,.profile-match { align-items:flex-start; flex-direction:column; }

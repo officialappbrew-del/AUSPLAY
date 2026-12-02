@@ -1645,10 +1645,10 @@ def games():
         {"id": "polo", "name": "Polo", "players": "2", "playable": True},
         {
             "id": "ps5",
-            "name": "PS5",
-            "players": "TBD",
+            "name": "DualSense Controller",
+            "players": "1",
             "playable": False,
-            "description": "PlayStation 5 support is planned, but not playable yet.",
+            "description": "Connect a DualSense controller to your computer to play AusPlay games in your browser.",
         },
         {"id": "snooker", "name": "Snooker", "players": "2", "playable": True},
     ]
