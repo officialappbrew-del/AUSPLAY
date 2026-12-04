@@ -14,10 +14,12 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from time import perf_counter
 from typing import Any, Literal
+from uuid import UUID
 
 from fastapi import (
     Cookie,
     Depends,
+    Header,
     FastAPI,
     HTTPException,
     Query,
@@ -330,6 +332,25 @@ class SnookerShotSubmission(BaseModel):
 class SoloGameStart(BaseModel):
     level: int = Field(ge=1, le=solo_games.MAX_LEVEL)
     difficulty: Literal["easy", "medium", "hard"] = "medium"
+
+
+class SiteVisitInput(BaseModel):
+    visitor_id: UUID
+
+
+class SiteGamePresenceInput(BaseModel):
+    visitor_id: UUID
+    presence_id: UUID
+    game_id: Literal[
+        "chess",
+        "draughts",
+        "golf",
+        "ludo",
+        "polo",
+        "snooker",
+        "whot",
+        "penalty-shootout",
+    ]
 
 
 class SoloGameAction(BaseModel):
@@ -1740,6 +1761,130 @@ def games():
     ]
 
 
+def _site_visitor_hash(visitor_id: UUID) -> str:
+    return hashlib.sha256(str(visitor_id).encode("ascii")).hexdigest()
+
+
+@app.post("/analytics/visit", status_code=202)
+def record_site_visit(
+    body: SiteVisitInput,
+    db: Session = Depends(get_db),
+):
+    visitor_hash = _site_visitor_hash(body.visitor_id)
+    visited_at = models.now()
+    visitor = db.get(models.SiteVisitor, visitor_hash)
+    if visitor is None:
+        visitor = models.SiteVisitor(
+            visitor_hash=visitor_hash,
+            first_visit_at=visited_at,
+            last_visit_at=visited_at,
+            page_views=1,
+        )
+        db.add(visitor)
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            visitor = db.get(models.SiteVisitor, visitor_hash)
+            if visitor is None:
+                raise
+            visitor.last_visit_at = visited_at
+            visitor.page_views += 1
+            db.commit()
+    else:
+        visitor.last_visit_at = visited_at
+        visitor.page_views += 1
+        db.commit()
+    return {"recorded": True}
+
+
+@app.post("/analytics/game-presence", status_code=202)
+def update_site_game_presence(
+    body: SiteGamePresenceInput,
+    db: Session = Depends(get_db),
+):
+    visitor_hash = _site_visitor_hash(body.visitor_id)
+    presence_hash = _site_visitor_hash(body.presence_id)
+    presence = db.get(models.SiteGamePresence, presence_hash)
+    if presence is None:
+        db.add(
+            models.SiteGamePresence(
+                presence_hash=presence_hash,
+                visitor_hash=visitor_hash,
+                game_id=body.game_id,
+                last_seen_at=models.now(),
+            )
+        )
+    else:
+        presence.visitor_hash = visitor_hash
+        presence.game_id = body.game_id
+        presence.last_seen_at = models.now()
+    db.commit()
+    return {"recorded": True}
+
+
+@app.get("/admin/analytics")
+def admin_site_analytics(
+    user: models.User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin(user)
+    now = models.now()
+    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    active_since = now - timedelta(seconds=90)
+    active_games = db.execute(
+        select(
+            models.SiteGamePresence.game_id,
+            func.count(func.distinct(models.SiteGamePresence.visitor_hash)),
+        )
+        .where(models.SiteGamePresence.last_seen_at >= active_since)
+        .group_by(models.SiteGamePresence.game_id)
+        .order_by(models.SiteGamePresence.game_id)
+    ).all()
+    active_game_counts = {
+        game_id: count
+        for game_id, count in active_games
+    }
+    active_players = db.scalar(
+        select(
+            func.count(func.distinct(models.SiteGamePresence.visitor_hash))
+        ).where(models.SiteGamePresence.last_seen_at >= active_since)
+    ) or 0
+    game_names = {
+        "chess": "Chess",
+        "draughts": "Draughts",
+        "golf": "Golf",
+        "ludo": "Ludo",
+        "polo": "Polo",
+        "snooker": "Snooker",
+        "whot": "Whot",
+        "penalty-shootout": "Football",
+    }
+    return {
+        "total_visitors": db.scalar(
+            select(func.count(models.SiteVisitor.visitor_hash))
+        ) or 0,
+        "page_views": db.scalar(
+            select(func.coalesce(func.sum(models.SiteVisitor.page_views), 0))
+        ) or 0,
+        "visitors_today": db.scalar(
+            select(func.count(models.SiteVisitor.visitor_hash)).where(
+                models.SiteVisitor.last_visit_at >= today_start
+            )
+        ) or 0,
+        "active_game_players": active_players,
+        "active_games": [
+            {
+                "game_id": game_id,
+                "name": game_names.get(game_id, game_id),
+                "players": count,
+            }
+            for game_id, count in active_game_counts.items()
+        ],
+        "active_window_seconds": 90,
+    }
+
+
 @app.get("/solo/draughts/progress")
 def get_solo_draughts_progress(
     user: models.User = Depends(current_user),
@@ -1806,20 +1951,31 @@ def _player_display_names(db: Session, user_ids: list[int]) -> dict[int, str]:
 
 
 def _solo_game_response(
-    solo_session: models.SoloGameSession,
-    user: models.User,
+    solo_session: Any,
+    user: models.User | None,
+    guest_user_id: int | None = None,
 ) -> dict:
+    if user is not None:
+        player_id = user.id
+        username = user.username
+        display_name = user.display_name or user.username
+    elif guest_user_id is not None:
+        player_id = guest_user_id
+        username = "Guest"
+        display_name = "Guest"
+    else:
+        raise ValueError("A solo game response requires a player identity")
     state = (
         golf.prepare_state(solo_session.state)
         if solo_session.game_id == "golf"
         else solo_session.state
     )
-    computer_id = -user.id
+    computer_id = -player_id
     computer_name = (
         f"Computer · {solo_session.difficulty.title()} · Level {solo_session.level}"
     )
     players = {
-        str(user.id): user.username,
+        str(player_id): username,
         str(computer_id): computer_name,
     }
     response = {
@@ -1835,35 +1991,35 @@ def _solo_game_response(
         "state": state,
         "players": players,
         "viewer": {
-            "user_id": user.id,
-            "is_turn": state["turn_user_id"] == user.id and solo_session.status == "active",
+            "user_id": player_id,
+            "is_turn": state["turn_user_id"] == player_id and solo_session.status == "active",
         },
     }
     if solo_session.game_id == "chess":
         response["players"] = {
-            "white": user.username,
+            "white": username,
             "black": computer_name,
         }
         response["player_display_names"] = {
-            "white": user.display_name or user.username,
+            "white": display_name,
             "black": computer_name,
         }
         response["viewer"]["side"] = "white"
-        response["legal_moves"] = chess_game.legal_moves(state, user.id)
+        response["legal_moves"] = chess_game.legal_moves(state, player_id)
     elif solo_session.game_id == "ludo":
         viewer_player = next(
-            player for player in state["players"] if player["user_id"] == user.id
+            player for player in state["players"] if player["user_id"] == player_id
         )
         response["players"] = {
             player["color"]: (
-                user.username
-                if player["user_id"] == user.id
+                username
+                if player["user_id"] == player_id
                 else computer_name
             )
             for player in state["players"]
         }
         response["viewer"]["color"] = viewer_player["color"]
-        response["legal_moves"] = ludo.legal_moves(state, user.id)
+        response["legal_moves"] = ludo.legal_moves(state, player_id)
         response["fairness"] = {"available": False, "solo": True, "rolls": []}
     elif solo_session.game_id == "whot":
         response["state"] = {
@@ -1871,7 +2027,7 @@ def _solo_game_response(
                 {
                     "user_id": player["user_id"],
                     "card_count": len(player["hand"]),
-                    "hand": player["hand"] if player["user_id"] == user.id else [],
+                    "hand": player["hand"] if player["user_id"] == player_id else [],
                 }
                 for player in state["players"]
             ],
@@ -1882,11 +2038,11 @@ def _solo_game_response(
             "status": state["status"],
             "winner_user_id": state["winner_user_id"],
             "last_result": state["last_result"],
-            "pending_draw": whot.pending_draw_for(state, user.id),
+            "pending_draw": whot.pending_draw_for(state, player_id),
             "rules": state.get("rules", whot.DEFAULT_RULES),
         }
-        response["legal_moves"] = whot.legal_moves(state, user.id)
-        response["can_draw"] = whot.can_draw(state, user.id)
+        response["legal_moves"] = whot.legal_moves(state, player_id)
+        response["can_draw"] = whot.can_draw(state, player_id)
     return response
 
 
@@ -2075,6 +2231,157 @@ def play_solo_game_action(
     return {
         "session": _solo_game_response(solo_session, user),
         "progress": _solo_game_progress(user.id, game_id, db),
+    }
+
+
+def _guest_solo_player_id(session_id: int) -> int:
+    return 1_000_000_000 + session_id
+
+
+def _guest_access_token_digest(access_token: str) -> str:
+    return hashlib.sha256(access_token.encode("utf-8")).hexdigest()
+
+
+@app.post("/solo/{game_id}/guest-sessions", status_code=201)
+def start_guest_solo_game(
+    game_id: str,
+    body: SoloGameStart,
+    db: Session = Depends(get_db),
+):
+    _require_solo_game(game_id)
+    started_at = models.now()
+    db.execute(
+        delete(models.GuestSoloGameSession).where(
+            models.GuestSoloGameSession.updated_at < started_at - timedelta(days=14)
+        )
+    )
+    access_token = secrets.token_urlsafe(32)
+    guest_session = models.GuestSoloGameSession(
+        access_token_digest=_guest_access_token_digest(access_token),
+        game_id=game_id,
+        level=body.level,
+        difficulty=body.difficulty,
+        state={},
+        status="active",
+        version=0,
+        created_at=started_at,
+        updated_at=started_at,
+    )
+    db.add(guest_session)
+    db.flush()
+    guest_player_id = _guest_solo_player_id(guest_session.id)
+    guest_session.state = solo_games.initial_state(game_id, guest_player_id)
+    db.commit()
+    db.refresh(guest_session)
+    return {
+        "session": _solo_game_response(
+            guest_session,
+            None,
+            guest_user_id=guest_player_id,
+        ),
+        "progress": {
+            "game_id": game_id,
+            "highest_level": body.level,
+            "max_level": solo_games.MAX_LEVEL,
+        },
+        "guest_token": access_token,
+    }
+
+
+@app.post("/solo/{game_id}/guest-sessions/{session_id}/actions")
+def play_guest_solo_game_action(
+    game_id: str,
+    session_id: int,
+    body: SoloGameAction,
+    x_guest_token: str | None = Header(default=None, alias="X-Guest-Token"),
+    db: Session = Depends(get_db),
+):
+    _require_solo_game(game_id)
+    if not x_guest_token:
+        raise HTTPException(401, "Guest game token required")
+    guest_session = db.scalar(
+        select(models.GuestSoloGameSession)
+        .where(
+            models.GuestSoloGameSession.id == session_id,
+            models.GuestSoloGameSession.game_id == game_id,
+            models.GuestSoloGameSession.access_token_digest
+            == _guest_access_token_digest(x_guest_token),
+        )
+        .with_for_update()
+    )
+    if guest_session is None:
+        raise HTTPException(404, "Guest game not found")
+    last_active_at = guest_session.updated_at
+    if last_active_at.tzinfo is None:
+        last_active_at = last_active_at.replace(tzinfo=timezone.utc)
+    if last_active_at < models.now() - timedelta(days=14):
+        db.delete(guest_session)
+        db.commit()
+        raise HTTPException(410, "Guest game session expired. Start a new game to continue.")
+    if guest_session.status != "active":
+        raise HTTPException(409, "This solo game has finished")
+
+    guest_player_id = _guest_solo_player_id(guest_session.id)
+    if guest_session.state["turn_user_id"] != guest_player_id:
+        raise HTTPException(409, "It is not your turn")
+    try:
+        new_state = solo_games.apply_player_action(
+            game_id,
+            guest_session.state,
+            guest_player_id,
+            guest_session.level,
+            body.model_dump(exclude_none=True),
+            guest_session.difficulty,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    if new_state["status"] == "active":
+        new_state["turn_started_at"] = models.now().isoformat()
+    new_version = guest_session.version + 1
+    updated = db.execute(
+        update(models.GuestSoloGameSession)
+        .where(
+            models.GuestSoloGameSession.id == guest_session.id,
+            models.GuestSoloGameSession.version == guest_session.version,
+            models.GuestSoloGameSession.status == "active",
+        )
+        .values(
+            state=new_state,
+            status=new_state["status"],
+            version=new_version,
+            updated_at=models.now(),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if updated.rowcount != 1:
+        db.rollback()
+        raise HTTPException(409, "The game changed; refresh and try again")
+
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "The game changed; refresh and try again") from exc
+
+    db.refresh(guest_session)
+    unlocked_level = guest_session.level
+    if (
+        guest_session.status == "finished"
+        and solo_games.player_won(guest_session.state, guest_player_id)
+    ):
+        unlocked_level = min(solo_games.MAX_LEVEL, guest_session.level + 1)
+    return {
+        "session": _solo_game_response(
+            guest_session,
+            None,
+            guest_user_id=guest_player_id,
+        ),
+        "progress": {
+            "game_id": game_id,
+            "highest_level": unlocked_level,
+            "max_level": solo_games.MAX_LEVEL,
+        },
     }
 
 

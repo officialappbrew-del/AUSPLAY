@@ -392,6 +392,36 @@ class SoloGameSession(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class GuestSoloGameSession(Base):
+    __tablename__ = "guest_solo_game_sessions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    access_token_digest: Mapped[str] = mapped_column(String(64), unique=True)
+    game_id: Mapped[str] = mapped_column(String(24), index=True)
+    level: Mapped[int] = mapped_column(Integer)
+    difficulty: Mapped[str] = mapped_column(String(16))
+    state: Mapped[dict[str, Any]] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    version: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class SiteVisitor(Base):
+    __tablename__ = "site_visitors"
+    visitor_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    first_visit_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    last_visit_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    page_views: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+
+
+class SiteGamePresence(Base):
+    __tablename__ = "site_game_presence"
+    presence_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    visitor_hash: Mapped[str] = mapped_column(String(64), index=True)
+    game_id: Mapped[str] = mapped_column(String(24))
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class HostApplication(Base):
     __tablename__ = "host_applications"
     id: Mapped[int] = mapped_column(primary_key=True)

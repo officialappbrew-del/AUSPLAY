@@ -33,6 +33,38 @@ function createRequestKey() {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+function createAnalyticsId() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  const bytes = new Uint8Array(16);
+  if (globalThis.crypto?.getRandomValues) {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    bytes.forEach((_, index) => {
+      bytes[index] = Math.floor(Math.random() * 256);
+    });
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function getOrCreateAnalyticsId(storageName, key) {
+  try {
+    const storage = window[storageName];
+    const existing = storage.getItem(key);
+    if (existing && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(existing)) {
+      return existing;
+    }
+    const generated = createAnalyticsId();
+    storage.setItem(key, generated);
+    return generated;
+  } catch (error) {
+    console.warn("Site analytics ID could not be stored; using a temporary ID.", error);
+    return createAnalyticsId();
+  }
+}
+
 const GAME_ARTWORK = {
   chess: "/game-art/chess.svg",
   draughts: "/game-art/draughts.svg",
@@ -1696,6 +1728,10 @@ function AdminWorkspace({ session, onCloseFocus, onRulebooksChange, onNotice }) 
   const [resolutions, setResolutions] = useState({});
   const [walletTopups, setWalletTopups] = useState([]);
   const [walletWithdrawals, setWalletWithdrawals] = useState([]);
+  const [siteAnalytics, setSiteAnalytics] = useState(null);
+  const [siteAnalyticsLoading, setSiteAnalyticsLoading] = useState(false);
+  const [siteAnalyticsError, setSiteAnalyticsError] = useState("");
+  const [siteAnalyticsReload, setSiteAnalyticsReload] = useState(0);
   const [topup, setTopup] = useState({
     username: "",
     amount: "",
@@ -1707,7 +1743,7 @@ function AdminWorkspace({ session, onCloseFocus, onRulebooksChange, onNotice }) 
   const [withdrawalOtps, setWithdrawalOtps] = useState({});
 
   function handleAdminTabKeyDown(event) {
-    const tabs = ["users", "operations", "reviews"];
+    const tabs = ["users", "operations", "reviews", "analytics"];
     const selectedIndex = tabs.indexOf(adminTab);
     let nextIndex = -1;
     if (event.key === "Home") nextIndex = 0;
@@ -1751,6 +1787,32 @@ function AdminWorkspace({ session, onCloseFocus, onRulebooksChange, onNotice }) 
     if (!["operations", "reviews"].includes(adminTab)) return;
     refreshQueues().catch((error) => onNotice(error.message));
   }, [session.token, adminTab]);
+
+  useEffect(() => {
+    if (adminTab !== "analytics") return undefined;
+    let stopped = false;
+    let timer;
+    const refreshAnalytics = async () => {
+      setSiteAnalyticsLoading(true);
+      setSiteAnalyticsError("");
+      try {
+        const result = await api.getAdminSiteAnalytics(session.token);
+        if (!stopped) setSiteAnalytics(result);
+      } catch (error) {
+        if (!stopped) setSiteAnalyticsError(error.message);
+      } finally {
+        if (!stopped) {
+          setSiteAnalyticsLoading(false);
+          timer = window.setTimeout(refreshAnalytics, 30000);
+        }
+      }
+    };
+    void refreshAnalytics();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [session.token, adminTab, siteAnalyticsReload]);
 
   async function reviewHost(applicationId, decision) {
     try {
@@ -1918,6 +1980,19 @@ function AdminWorkspace({ session, onCloseFocus, onRulebooksChange, onNotice }) 
           onKeyDown={handleAdminTabKeyDown}
         >
           Reports &amp; disputes ({reports.length + disputes.length})
+        </button>
+        <button
+          type="button"
+          id="admin-analytics-tab"
+          className={`admin-workspace-tab${adminTab === "analytics" ? " selected" : ""}`}
+          role="tab"
+          aria-selected={adminTab === "analytics"}
+          aria-controls="admin-analytics-panel"
+          tabIndex={adminTab === "analytics" ? 0 : -1}
+          onClick={() => setAdminTab("analytics")}
+          onKeyDown={handleAdminTabKeyDown}
+        >
+          Site analytics
         </button>
       </div>
       <div
@@ -2130,6 +2205,80 @@ function AdminWorkspace({ session, onCloseFocus, onRulebooksChange, onNotice }) 
           onReviewReport={reviewReport}
           onReviewDispute={reviewDispute}
         />
+      </div>
+      <div
+        id="admin-analytics-panel"
+        role="tabpanel"
+        aria-labelledby="admin-analytics-tab"
+        hidden={adminTab !== "analytics"}
+      >
+        <div className="admin-analytics-heading">
+          <div>
+            <h3 className="admin-operations-title">Site activity</h3>
+            <p className="section-note">
+              Anonymous browser estimates. Active players are browsers seen playing within the last
+              90 seconds; counts refresh automatically.
+            </p>
+          </div>
+          <ActionButton
+            className="link"
+            onClick={() => setSiteAnalyticsReload((current) => current + 1)}
+            disabled={siteAnalyticsLoading}
+          >
+            {siteAnalyticsLoading ? "Refreshing..." : "Refresh"}
+          </ActionButton>
+        </div>
+        {siteAnalyticsError && (
+          <div className="admin-users-error">
+            <p role="alert">Could not load site analytics: {siteAnalyticsError}</p>
+            <ActionButton
+              className="link"
+              onClick={() => setSiteAnalyticsReload((current) => current + 1)}
+            >
+              Try again
+            </ActionButton>
+          </div>
+        )}
+        {siteAnalyticsLoading && !siteAnalytics && (
+          <p role="status">Loading site activity...</p>
+        )}
+        {siteAnalytics && (
+          <>
+            <div className="admin-analytics-stats">
+              <article className="card admin-analytics-stat">
+                <span>Unique visitors · all time</span>
+                <strong>{siteAnalytics.total_visitors.toLocaleString()}</strong>
+              </article>
+              <article className="card admin-analytics-stat">
+                <span>Unique visitors · today</span>
+                <strong>{siteAnalytics.visitors_today.toLocaleString()}</strong>
+              </article>
+              <article className="card admin-analytics-stat">
+                <span>Page views · all time</span>
+                <strong>{siteAnalytics.page_views.toLocaleString()}</strong>
+              </article>
+              <article className="card admin-analytics-stat">
+                <span>Playing now</span>
+                <strong>{siteAnalytics.active_game_players.toLocaleString()}</strong>
+              </article>
+            </div>
+            <section className="card admin-analytics-games" aria-labelledby="admin-analytics-games-heading">
+              <h4 id="admin-analytics-games-heading">Active players by game</h4>
+              {siteAnalytics.active_games.length ? (
+                <div className="admin-analytics-game-list">
+                  {siteAnalytics.active_games.map((game) => (
+                    <div className="admin-analytics-game-row" key={game.game_id}>
+                      <span>{game.name}</span>
+                      <strong>{game.players.toLocaleString()}</strong>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p>No active game sessions right now.</p>
+              )}
+            </section>
+          </>
+        )}
       </div>
     </section>
   );
@@ -4701,7 +4850,7 @@ function WhotBoard({ game, onPlay, onDraw, actionPending }) {
   );
 }
 
-function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
+function SoloDraughts({ token, username, displayName, rulebook, onClose, isGuest = false }) {
   const [savedSoloState] = useState(() => readSoloDraughtsState(username));
   const [game, setGame] = useState(() => savedSoloState?.game || createSoloDraughtsGame());
   const [turnStartedAt, setTurnStartedAt] = useState(
@@ -4718,7 +4867,9 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
   const [level, setLevel] = useState(() => savedSoloState?.level || savedSoloState?.gameLevel || 1);
   const [gameLevel, setGameLevel] = useState(() => savedSoloState?.gameLevel || 1);
   const [difficulty, setDifficulty] = useState(() => savedSoloState?.difficulty || "medium");
-  const [highestLevel, setHighestLevel] = useState(1);
+  const [highestLevel, setHighestLevel] = useState(
+    () => (isGuest ? savedSoloState?.highestLevel || 1 : 1),
+  );
   const [progressLoaded, setProgressLoaded] = useState(false);
   const [progressLoading, setProgressLoading] = useState(true);
   const [progressSaving, setProgressSaving] = useState(false);
@@ -4754,8 +4905,19 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
       level,
       gameLevel,
       difficulty,
+      highestLevel,
     }));
-  }, [game, turnStartedAt, selectedSquare, boardRotated, level, gameLevel, difficulty, username]);
+  }, [
+    game,
+    turnStartedAt,
+    selectedSquare,
+    boardRotated,
+    level,
+    gameLevel,
+    difficulty,
+    highestLevel,
+    username,
+  ]);
 
   useEffect(() => {
     if (lastTurn.current.round !== round || lastTurn.current.turn !== game.turn) {
@@ -4766,6 +4928,18 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
 
   useEffect(() => {
     let stopped = false;
+    if (isGuest) {
+      const savedHighestLevel = savedSoloState?.highestLevel || 1;
+      setHighestLevel(savedHighestLevel);
+      setLevel(savedSoloState?.level || savedSoloState?.gameLevel || savedHighestLevel);
+      setGameLevel(savedSoloState?.gameLevel || savedHighestLevel);
+      setProgressLoaded(true);
+      setProgressLoading(false);
+      setLoadError("");
+      return () => {
+        stopped = true;
+      };
+    }
     setProgressLoading(true);
     setLoadError("");
     api.getSoloDraughtsProgress(token)
@@ -4789,7 +4963,7 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
     return () => {
       stopped = true;
     };
-  }, [token, loadAttempt]);
+  }, [token, loadAttempt, isGuest]);
 
   useEffect(() => {
     if (
@@ -4823,6 +4997,18 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
     }
 
     recordedRound.current = round;
+    if (isGuest) {
+      const unlockedLevel = Math.min(100, Math.max(highestLevel, gameLevel + 1));
+      setHighestLevel(unlockedLevel);
+      setProgressMessage(
+        gameLevel === 100
+          ? "You completed the final level!"
+          : `Level ${gameLevel} completed.`,
+      );
+      setProgressSaving(false);
+      setSaveError("");
+      return undefined;
+    }
     let stopped = false;
     setProgressSaving(true);
     setSaveError("");
@@ -4845,7 +5031,17 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
     return () => {
       stopped = true;
     };
-  }, [game.status, game.winner, gameLevel, progressLoaded, round, saveAttempt, token]);
+  }, [
+    game.status,
+    game.winner,
+    gameLevel,
+    progressLoaded,
+    round,
+    saveAttempt,
+    token,
+    isGuest,
+    highestLevel,
+  ]);
 
   useEffect(() => {
     if (game.status === "finished" && game.winner === "player") {
@@ -5185,9 +5381,12 @@ function SoloDraughts({ token, username, displayName, rulebook, onClose }) {
   );
 }
 
-function SoloGame({ token, gameId, username, rulebook, onClose }) {
-  const [initialGame] = useState(() => readCachedSoloGame(username, gameId));
+function SoloGame({ token, gameId, username, rulebook, onClose, isGuest = false }) {
+  const [initialGame] = useState(() => (
+    isGuest ? null : readCachedSoloGame(username, gameId)
+  ));
   const [game, setGame] = useState(initialGame);
+  const [guestToken, setGuestToken] = useState("");
   const [difficulty, setDifficulty] = useState(initialGame?.difficulty || "medium");
   const [level, setLevel] = useState(1);
   const [highestLevel, setHighestLevel] = useState(1);
@@ -5207,6 +5406,18 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
 
   useEffect(() => {
     let stopped = false;
+    if (isGuest) {
+      setHighestLevel(1);
+      setLevel(1);
+      setDifficulty("medium");
+      setGame(null);
+      setLoading(false);
+      setPending(false);
+      setError("");
+      return () => {
+        stopped = true;
+      };
+    }
     if (!game) setLoading(true);
     setPending(Boolean(game));
     setError("");
@@ -5233,22 +5444,21 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
     return () => {
       stopped = true;
     };
-  }, [token, gameId, loadAttempt]);
+  }, [token, gameId, loadAttempt, isGuest]);
 
   useEffect(() => {
+    if (isGuest) return;
     saveCachedSoloGame(username, gameId, game);
-  }, [game, gameId, username]);
+  }, [game, gameId, username, isGuest]);
 
   async function startGame(selectedLevel = level, selectedDifficulty = difficulty) {
     setPending(true);
     setError("");
     try {
-      const result = await api.startSoloGame(
-        token,
-        gameId,
-        selectedLevel,
-        selectedDifficulty,
-      );
+      const result = isGuest
+        ? await api.startGuestSoloGame(gameId, selectedLevel, selectedDifficulty)
+        : await api.startSoloGame(token, gameId, selectedLevel, selectedDifficulty);
+      if (isGuest) setGuestToken(result.guest_token);
       setHighestLevel(result.progress.highest_level);
       setLevel(selectedLevel);
       setDifficulty(selectedDifficulty);
@@ -5285,12 +5495,19 @@ function SoloGame({ token, gameId, username, rulebook, onClose }) {
     setPending(true);
     setError("");
     try {
-      const result = await api.submitSoloGameAction(
-        token,
-        gameId,
-        game.solo_session_id,
-        action,
-      );
+      const result = isGuest
+        ? await api.submitGuestSoloGameAction(
+          gameId,
+          game.solo_session_id,
+          action,
+          guestToken,
+        )
+        : await api.submitSoloGameAction(
+          token,
+          gameId,
+          game.solo_session_id,
+          action,
+        );
       setGame(result.session);
       setHighestLevel(result.progress.highest_level);
       setLevel(result.session.level);
@@ -6037,6 +6254,12 @@ function PasswordResetPage({ token }) {
 
 function HomeApp() {
   const [session, setSession] = useState(null); // { token, username }
+  const [siteVisitorId] = useState(
+    () => getOrCreateAnalyticsId("localStorage", "ausplay.analytics.visitor"),
+  );
+  const [gamePresenceId] = useState(
+    () => getOrCreateAnalyticsId("sessionStorage", "ausplay.analytics.presence"),
+  );
   const [mode, setMode] = useState(
     () => new URLSearchParams(window.location.search).get("login") === "1" ? "login" : null,
   ); // "signup" | "login" | null
@@ -6068,7 +6291,7 @@ function HomeApp() {
   const [selectedRestartGameId, setSelectedRestartGameId] = useState("");
   const [soloGameOpen, setSoloGameOpen] = useState(false);
   const [soloGameId, setSoloGameId] = useState("draughts");
-  const [startSoloAfterAuth, setStartSoloAfterAuth] = useState(false);
+  const [soloGameGuest, setSoloGameGuest] = useState(false);
   const [startRoomsAfterAuth, setStartRoomsAfterAuth] = useState(false);
   const [virtualGamesFocused, setVirtualGamesFocused] = useState(() => (
     window.location.hash === "#predictions"
@@ -6118,9 +6341,15 @@ function HomeApp() {
   const invitationDialogRef = useRef(null);
   const profileRequestId = useRef(0);
   const loadedResults = useRef("");
+  const siteVisitTracked = useRef(false);
   const waitingRoom = rooms.find((room) => room.id === waitingRoomId) || null;
   const invitationModalOpen = Boolean(session && invitationCenterOpen);
   const gameFocus = Boolean(activeGame || soloGameOpen);
+  const playingGameId = activeGame?.status === "active"
+    ? activeGame.game_id
+    : soloGameOpen
+      ? soloGameId
+      : null;
   const roomFocus = Boolean(
     session && waitingRoom && !activeGame && !soloGameOpen,
   );
@@ -6203,6 +6432,34 @@ function HomeApp() {
       .catch((err) => setNotice(err.message));
   }, []);
   useEffect(() => {
+    if (siteVisitTracked.current) return;
+    siteVisitTracked.current = true;
+    api.recordSiteVisit(siteVisitorId).catch((error) => {
+      console.error("Site visit analytics could not be recorded.", error);
+    });
+  }, [siteVisitorId]);
+  useEffect(() => {
+    if (!playingGameId) return undefined;
+    let stopped = false;
+    const recordPresence = () => {
+      api.updateSiteGamePresence(siteVisitorId, gamePresenceId, playingGameId)
+        .catch((error) => {
+          if (!stopped) console.error("Game presence analytics could not be recorded.", error);
+        });
+    };
+    recordPresence();
+    const interval = window.setInterval(recordPresence, 20000);
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") recordPresence();
+    };
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      stopped = true;
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
+  }, [siteVisitorId, gamePresenceId, playingGameId]);
+  useEffect(() => {
     let stopped = false;
     api.getMe()
       .then((user) => {
@@ -6266,15 +6523,11 @@ function HomeApp() {
       authRedirectTimer.current = null;
     }
     setToastMessage("");
-    if (startSoloAfterAuth) {
-      setStartSoloAfterAuth(false);
-      setSoloGameOpen(true);
-      saveResumeContext(session.username, { kind: "solo", gameId: soloGameId });
-    } else if (startRoomsAfterAuth) {
+    if (startRoomsAfterAuth) {
       setStartRoomsAfterAuth(false);
       window.setTimeout(() => openPracticeRooms(), 0);
     }
-  }, [session, startSoloAfterAuth, startRoomsAfterAuth, soloGameId]);
+  }, [session, startRoomsAfterAuth]);
   useEffect(() => () => {
     if (authRedirectTimer.current !== null) {
       window.clearTimeout(authRedirectTimer.current);
@@ -7429,9 +7682,8 @@ function HomeApp() {
     document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth" });
   }
 
-  function requestAuthenticationForPlay(kind) {
-    setStartSoloAfterAuth(kind === "solo");
-    setStartRoomsAfterAuth(kind === "others");
+  function requestAuthenticationForRooms() {
+    setStartRoomsAfterAuth(true);
     setToastMessage("Please log in or create an account to play.");
     if (authRedirectTimer.current !== null) {
       window.clearTimeout(authRedirectTimer.current);
@@ -7473,13 +7725,12 @@ function HomeApp() {
         ? `${game.name} selected. Create a room or join an open room below.`
         : "",
     );
-    if (!session) requestAuthenticationForPlay();
   }
 
   function playSelectedGameWithOthers() {
     setShowSelectedGameOptions(false);
     if (!session) {
-      requestAuthenticationForPlay("others");
+      requestAuthenticationForRooms();
       return;
     }
     openPracticeRooms();
@@ -7488,11 +7739,10 @@ function HomeApp() {
   function openSoloGame(selectedGameId) {
     setShowSelectedGameOptions(false);
     setSoloGameId(selectedGameId);
-    if (!session) {
-      requestAuthenticationForPlay("solo");
-      return;
+    setSoloGameGuest(!session);
+    if (session) {
+      saveResumeContext(session.username, { kind: "solo", gameId: selectedGameId });
     }
-    saveResumeContext(session.username, { kind: "solo", gameId: selectedGameId });
     setSoloGameOpen(true);
   }
 
@@ -7525,7 +7775,6 @@ function HomeApp() {
     clearResumeContext(session?.username);
     setActiveGame(null);
     setSoloGameOpen(false);
-    setStartSoloAfterAuth(false);
   }
 
   const profileDisplayName = profileSummary?.user.display_name || session?.display_name || session?.username || "";
@@ -7798,28 +8047,34 @@ function HomeApp() {
         </section>
       )}
 
-      {session && soloGameOpen && (
+      {soloGameOpen && (
         soloGameId === "penalty-shootout" ? (
           <PenaltyShootoutGame
-            playerName={session.display_name || session.username}
+            playerName={
+              soloGameGuest
+                ? "Guest"
+                : session?.display_name || session?.username || "Player"
+            }
             onClose={quitSoloGame}
           />
         ) : soloGameId === "draughts" ? (
           <SoloDraughts
-            token={session.token}
-            username={session.username}
-            displayName={session.display_name}
+            token={session?.token || ""}
+            username={soloGameGuest ? "Guest" : session?.username || "Player"}
+            displayName={soloGameGuest ? "Guest" : session?.display_name || session?.username}
             rulebook={rulebooks.draughts}
             onClose={quitSoloGame}
+            isGuest={soloGameGuest}
           />
         ) : (
           <SoloGame
-            key={`${session.username}:${soloGameId}`}
-            token={session.token}
+            key={`${soloGameGuest ? "guest" : session?.username}:${soloGameId}`}
+            token={session?.token || ""}
             gameId={soloGameId}
-            username={session.username}
+            username={soloGameGuest ? "Guest" : session?.username || "Player"}
             rulebook={rulebooks[soloGameId]}
             onClose={quitSoloGame}
+            isGuest={soloGameGuest}
           />
         )
       )}

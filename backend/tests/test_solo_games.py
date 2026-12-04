@@ -18,6 +18,7 @@ class SoloGamesTests(unittest.TestCase):
         models.User.__table__.create(self.engine)
         models.SoloGameProgress.__table__.create(self.engine)
         models.SoloGameSession.__table__.create(self.engine)
+        models.GuestSoloGameSession.__table__.create(self.engine)
         self.session_factory = sessionmaker(bind=self.engine, autoflush=False)
         with self.session_factory() as db:
             user = models.User(username="solo-player", password_hash="unused")
@@ -73,6 +74,59 @@ class SoloGamesTests(unittest.TestCase):
                 if game_id == "snooker":
                     self.assertEqual(result["session"]["state"]["mode"], "table")
                     self.assertEqual(len(result["session"]["state"]["balls"]), 22)
+
+    def test_guest_can_start_and_play_solo_without_creating_an_account(self):
+        with self.session_factory() as db:
+            result = main.start_guest_solo_game(
+                "chess",
+                main.SoloGameStart(level=1, difficulty="medium"),
+                db,
+            )
+            player_id = result["session"]["viewer"]["user_id"]
+            self.assertEqual(result["session"]["players"]["white"], "Guest")
+            self.assertEqual(result["session"]["state"]["turn_user_id"], player_id)
+            self.assertEqual(
+                db.scalar(select(models.User).where(models.User.username == "guest")),
+                None,
+            )
+
+            next_state = main.play_guest_solo_game_action(
+                "chess",
+                result["session"]["solo_session_id"],
+                main.SoloGameAction(action="move", uci="e2e4"),
+                x_guest_token=result["guest_token"],
+                db=db,
+            )
+
+        self.assertEqual(len(next_state["session"]["state"]["moves"]), 2)
+        self.assertTrue(next_state["session"]["viewer"]["is_turn"])
+
+    def test_guest_solo_actions_require_the_session_token(self):
+        with self.session_factory() as db:
+            result = main.start_guest_solo_game(
+                "chess",
+                main.SoloGameStart(level=1, difficulty="easy"),
+                db,
+            )
+            with self.assertRaises(HTTPException) as missing_token:
+                main.play_guest_solo_game_action(
+                    "chess",
+                    result["session"]["solo_session_id"],
+                    main.SoloGameAction(action="move", uci="e2e4"),
+                    x_guest_token=None,
+                    db=db,
+                )
+            with self.assertRaises(HTTPException) as wrong_token:
+                main.play_guest_solo_game_action(
+                    "chess",
+                    result["session"]["solo_session_id"],
+                    main.SoloGameAction(action="move", uci="e2e4"),
+                    x_guest_token="not-the-guest-token",
+                    db=db,
+                )
+
+        self.assertEqual(missing_token.exception.status_code, 401)
+        self.assertEqual(wrong_token.exception.status_code, 404)
 
     def test_selected_difficulty_is_persisted_and_returned(self):
         with self.session_factory() as db:

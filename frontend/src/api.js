@@ -262,6 +262,22 @@ export const completeSoloDraughtsLevel = (token, level) =>
     method: "POST",
     body: JSON.stringify({ level }),
   }, token);
+export const recordSiteVisit = (visitorId) =>
+  request("/analytics/visit", {
+    method: "POST",
+    body: JSON.stringify({ visitor_id: visitorId }),
+  });
+export const updateSiteGamePresence = (visitorId, presenceId, gameId) =>
+  request("/analytics/game-presence", {
+    method: "POST",
+    body: JSON.stringify({
+      visitor_id: visitorId,
+      presence_id: presenceId,
+      game_id: gameId,
+    }),
+  });
+export const getAdminSiteAnalytics = (token) =>
+  request("/admin/analytics", {}, token);
 export const getSoloGameProgress = (token, gameId) =>
   request(`/solo/${gameId}/progress`, {}, token);
 export const getCurrentSoloGame = (token, gameId) =>
@@ -276,6 +292,17 @@ export const submitSoloGameAction = (token, gameId, sessionId, action) =>
     method: "POST",
     body: JSON.stringify(action),
   }, token);
+export const startGuestSoloGame = (gameId, level, difficulty) =>
+  request(`/solo/${gameId}/guest-sessions`, {
+    method: "POST",
+    body: JSON.stringify({ level, difficulty }),
+  });
+export const submitGuestSoloGameAction = (gameId, sessionId, action, guestToken) =>
+  request(`/solo/${gameId}/guest-sessions/${sessionId}/actions`, {
+    method: "POST",
+    body: JSON.stringify(action),
+    headers: { "X-Guest-Token": guestToken },
+  });
 export const rollLudoDie = (token, roomId) =>
   request(`/rooms/${roomId}/roll`, {
     method: "POST",

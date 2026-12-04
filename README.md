@@ -166,6 +166,13 @@ application review. The
 Reports & disputes section provides review queues for moderation reports and game disputes, with
 resolution or dismissal actions and required outcome notes.
 
+Visitors can play solo against the computer without creating an account. Guest solo sessions use
+short-lived server-issued access tokens, do not save account progress, and are cleaned up after
+14 days. The admin Site analytics tab reports unique browsers, page loads, visitors today, and
+recently active game browsers. Visitor identifiers are random first-party browser IDs; the server
+stores only their hashes and does not associate visitor analytics with account details or IP
+addresses. Counts are approximate and begin when the analytics migration is deployed.
+
 Signed-in players can choose visible-tab break reminders (30, 60, 90, or 120 minutes, or off).
 These reminders are optional and are not a hard play-time limit. Players can dispute a finished
 game; administrators review disputes against its recorded result version and add an outcome note.
