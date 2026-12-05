@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import * as api from "./api";
+import ErrorBoundary from "./ErrorBoundary";
 import GolfGame from "./GolfGame";
 import PoloGame from "./PoloGame";
 import PenaltyShootoutGame from "./PenaltyShootoutGame";
@@ -5719,6 +5720,9 @@ function SoloGame({ token, gameId, username, rulebook, onClose, isGuest = false 
               Retry
             </ActionButton>
           )}
+          <ActionButton className="link" onClick={() => window.location.reload()}>
+            Reload page
+          </ActionButton>
         </div>
       )}
       {showCongratulations && playerWon && (
@@ -6282,6 +6286,8 @@ function HomeApp() {
   const [activeSeconds, setActiveSeconds] = useState(0);
   const [nextReminderSeconds, setNextReminderSeconds] = useState(60 * 60);
   const [activeGame, setActiveGame] = useState(null);
+  const [gameApiError, setGameApiError] = useState("");
+  const [gameRefreshPending, setGameRefreshPending] = useState(false);
   const [gameConnectionStatus, setGameConnectionStatus] = useState("offline");
   const [confirmQuitGame, setConfirmQuitGame] = useState(false);
   const [confirmLeaveRoom, setConfirmLeaveRoom] = useState(null);
@@ -6782,9 +6788,12 @@ function HomeApp() {
     const refresh = async () => {
       try {
         const latest = await api.getPracticeGame(session.token, roomId);
-        if (!stopped) setActiveGame(latest);
+        if (!stopped) {
+          setActiveGame(latest);
+          setGameApiError("");
+        }
       } catch (err) {
-        if (!stopped) setNotice(err.message);
+        if (!stopped) setGameApiError(err.message);
       }
     };
     const scheduleReconnect = () => {
@@ -6850,6 +6859,10 @@ function HomeApp() {
       socket?.close();
     };
   }, [session, activeGame?.room_id]);
+
+  useEffect(() => {
+    setGameApiError("");
+  }, [activeGame?.room_id]);
 
   useEffect(() => {
     if (!session || activeGame || !waitingRoomKey) return undefined;
@@ -7415,8 +7428,11 @@ function HomeApp() {
       setPendingSquare({ x, y });
       setGameActionPending(true);
       return api.submitDraughtsMove(session.token, activeGame.room_id, move)
-        .then(setActiveGame)
-        .catch((err) => setNotice(err.message))
+        .then((game) => {
+          setActiveGame(game);
+          setGameApiError("");
+        })
+        .catch((err) => setGameApiError(err.message))
         .finally(() => {
           setPendingSquare(null);
           setGameActionPending(false);
@@ -7446,8 +7462,11 @@ function HomeApp() {
       setPendingSquare({ x, y });
       setGameActionPending(true);
       return api.submitChessMove(session.token, activeGame.room_id, move.uci)
-        .then(setActiveGame)
-        .catch((err) => setNotice(err.message))
+        .then((game) => {
+          setActiveGame(game);
+          setGameApiError("");
+        })
+        .catch((err) => setGameApiError(err.message))
         .finally(() => {
           setPendingSquare(null);
           setGameActionPending(false);
@@ -7463,10 +7482,12 @@ function HomeApp() {
   async function rollLudo() {
     setGameActionPending(true);
     setNotice("");
+    setGameApiError("");
     try {
       setActiveGame(await api.rollLudoDie(session.token, activeGame.room_id));
+      setGameApiError("");
     } catch (err) {
-      setNotice(err.message);
+      setGameApiError(err.message);
     } finally {
       setGameActionPending(false);
     }
@@ -7475,6 +7496,7 @@ function HomeApp() {
   async function moveLudoToken(tokenIndex, dieIndex) {
     setGameActionPending(true);
     setNotice("");
+    setGameApiError("");
     try {
       setActiveGame(await api.moveLudoToken(
         session.token,
@@ -7482,8 +7504,9 @@ function HomeApp() {
         tokenIndex,
         dieIndex,
       ));
+      setGameApiError("");
     } catch (err) {
-      setNotice(err.message);
+      setGameApiError(err.message);
     } finally {
       setGameActionPending(false);
     }
@@ -7492,10 +7515,12 @@ function HomeApp() {
   async function takeGolfShot(shot) {
     setGameActionPending(true);
     setNotice("");
+    setGameApiError("");
     try {
       setActiveGame(await api.submitGolfShot(session.token, activeGame.room_id, shot));
+      setGameApiError("");
     } catch (err) {
-      setNotice(err.message);
+      setGameApiError(err.message);
     } finally {
       setGameActionPending(false);
     }
@@ -7504,10 +7529,12 @@ function HomeApp() {
   async function submitPoloScore(goals) {
     setGameActionPending(true);
     setNotice("");
+    setGameApiError("");
     try {
       setActiveGame(await api.submitPoloScore(session.token, activeGame.room_id, goals));
+      setGameApiError("");
     } catch (err) {
-      setNotice(err.message);
+      setGameApiError(err.message);
     } finally {
       setGameActionPending(false);
     }
@@ -7516,14 +7543,16 @@ function HomeApp() {
   async function submitSnookerFrameScore(breakPoints) {
     setGameActionPending(true);
     setNotice("");
+    setGameApiError("");
     try {
       setActiveGame(await api.submitSnookerFrameScore(
         session.token,
         activeGame.room_id,
         breakPoints,
       ));
+      setGameApiError("");
     } catch (err) {
-      setNotice(err.message);
+      setGameApiError(err.message);
     } finally {
       setGameActionPending(false);
     }
@@ -7532,14 +7561,16 @@ function HomeApp() {
   async function takeSnookerShot(shot) {
     setGameActionPending(true);
     setNotice("");
+    setGameApiError("");
     try {
       setActiveGame(await api.submitSnookerShot(
         session.token,
         activeGame.room_id,
         shot,
       ));
+      setGameApiError("");
     } catch (err) {
-      setNotice(err.message);
+      setGameApiError(err.message);
     } finally {
       setGameActionPending(false);
     }
@@ -7552,13 +7583,15 @@ function HomeApp() {
     )) return;
     setGameActionPending(true);
     setNotice("");
+    setGameApiError("");
     try {
       setActiveGame(await api.startSnookerTableMatch(
         session.token,
         activeGame.room_id,
       ));
+      setGameApiError("");
     } catch (err) {
-      setNotice(err.message);
+      setGameApiError(err.message);
     } finally {
       setGameActionPending(false);
     }
@@ -7567,6 +7600,7 @@ function HomeApp() {
   async function playWhotCard(cardId, chosenSuit) {
     setGameActionPending(true);
     setNotice("");
+    setGameApiError("");
     try {
       setActiveGame(await api.playWhotCard(
         session.token,
@@ -7574,8 +7608,9 @@ function HomeApp() {
         cardId,
         chosenSuit,
       ));
+      setGameApiError("");
     } catch (err) {
-      setNotice(err.message);
+      setGameApiError(err.message);
     } finally {
       setGameActionPending(false);
     }
@@ -7584,10 +7619,12 @@ function HomeApp() {
   async function drawWhotCard() {
     setGameActionPending(true);
     setNotice("");
+    setGameApiError("");
     try {
       setActiveGame(await api.drawWhotCard(session.token, activeGame.room_id));
+      setGameApiError("");
     } catch (err) {
-      setNotice(err.message);
+      setGameApiError(err.message);
     } finally {
       setGameActionPending(false);
     }
@@ -7597,17 +7634,39 @@ function HomeApp() {
     if (!activeGame) return;
     setGameActionPending(true);
     setNotice("");
+    setGameApiError("");
     try {
       setActiveGame(await api.requestPracticeGameRestart(
         session.token,
         activeGame.room_id,
         activeGame.room_round?.viewer_is_host ? gameId : undefined,
       ));
+      setGameApiError("");
     } catch (err) {
-      setNotice(err.message);
+      setGameApiError(err.message);
     } finally {
       setGameActionPending(false);
     }
+  }
+
+  async function refreshActiveGame() {
+    if (!activeGame || !session) return;
+    setGameRefreshPending(true);
+    try {
+      const latest = await api.getPracticeGame(session.token, activeGame.room_id);
+      setActiveGame(latest);
+      setGameApiError("");
+    } catch (err) {
+      setGameApiError(err.message);
+    } finally {
+      setGameRefreshPending(false);
+    }
+  }
+
+  function exitActiveGameView() {
+    clearResumeContext(session?.username);
+    setActiveGame(null);
+    setSelectedSquare(null);
   }
 
   const playerOptions = ["draughts", "chess", "polo", "snooker"].includes(gameId) ? [2] : [2, 3, 4];
@@ -8050,35 +8109,40 @@ function HomeApp() {
       )}
 
       {soloGameOpen && (
-        soloGameId === "penalty-shootout" ? (
-          <PenaltyShootoutGame
-            playerName={
-              soloGameGuest
-                ? "Guest"
-                : session?.display_name || session?.username || "Player"
-            }
-            onClose={quitSoloGame}
-          />
-        ) : soloGameId === "draughts" ? (
-          <SoloDraughts
-            token={session?.token || ""}
-            username={soloGameGuest ? "Guest" : session?.username || "Player"}
-            displayName={soloGameGuest ? "Guest" : session?.display_name || session?.username}
-            rulebook={rulebooks.draughts}
-            onClose={quitSoloGame}
-            isGuest={soloGameGuest}
-          />
-        ) : (
-          <SoloGame
-            key={`${soloGameGuest ? "guest" : session?.username}:${soloGameId}`}
-            token={session?.token || ""}
-            gameId={soloGameId}
-            username={soloGameGuest ? "Guest" : session?.username || "Player"}
-            rulebook={rulebooks[soloGameId]}
-            onClose={quitSoloGame}
-            isGuest={soloGameGuest}
-          />
-        )
+        <ErrorBoundary
+          key={`solo-${soloGameGuest ? "guest" : session?.username}-${soloGameId}`}
+          onExit={quitSoloGame}
+        >
+          {soloGameId === "penalty-shootout" ? (
+            <PenaltyShootoutGame
+              playerName={
+                soloGameGuest
+                  ? "Guest"
+                  : session?.display_name || session?.username || "Player"
+              }
+              onClose={quitSoloGame}
+            />
+          ) : soloGameId === "draughts" ? (
+            <SoloDraughts
+              token={session?.token || ""}
+              username={soloGameGuest ? "Guest" : session?.username || "Player"}
+              displayName={soloGameGuest ? "Guest" : session?.display_name || session?.username}
+              rulebook={rulebooks.draughts}
+              onClose={quitSoloGame}
+              isGuest={soloGameGuest}
+            />
+          ) : (
+            <SoloGame
+              key={`${soloGameGuest ? "guest" : session?.username}:${soloGameId}`}
+              token={session?.token || ""}
+              gameId={soloGameId}
+              username={soloGameGuest ? "Guest" : session?.username || "Player"}
+              rulebook={rulebooks[soloGameId]}
+              onClose={quitSoloGame}
+              isGuest={soloGameGuest}
+            />
+          )}
+        </ErrorBoundary>
       )}
 
       {notice && (
@@ -8745,11 +8809,15 @@ function HomeApp() {
       )}
 
       {activeGame && (
-        <section
-          id="active-game"
-          className="game-section"
-          aria-label={`${activeGameName} game`}
+        <ErrorBoundary
+          key={`room-${activeGame.room_id}`}
+          onExit={exitActiveGameView}
         >
+          <section
+            id="active-game"
+            className="game-section"
+            aria-label={`${activeGameName} game`}
+          >
           <div className="game-toolbar">
             <div>
               <h2>{activeGameName}</h2>
@@ -8827,6 +8895,26 @@ function HomeApp() {
               </ActionButton>
             </div>
           </div>
+          {gameApiError && (
+            <div className="game-api-error" role="alert">
+              <p>A game request failed: {gameApiError}</p>
+              <div className="game-error-actions">
+                <ActionButton
+                  className="btn-secondary"
+                  onClick={() => void refreshActiveGame()}
+                  disabled={gameRefreshPending}
+                >
+                  {gameRefreshPending ? "Refreshing..." : "Refresh game"}
+                </ActionButton>
+                <ActionButton
+                  className="link"
+                  onClick={() => window.location.reload()}
+                >
+                  Reload page
+                </ActionButton>
+              </div>
+            </div>
+          )}
           {canInviteReplacement && !replacementInviteDismissed && (
             <div className="room-replacement-invite">
               <div className="room-replacement-invite-heading">
@@ -9048,7 +9136,8 @@ function HomeApp() {
               }}
             />
           )}
-        </section>
+          </section>
+        </ErrorBoundary>
       )}
 
       {confirmLeaveRoom && (
