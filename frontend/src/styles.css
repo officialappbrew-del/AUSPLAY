@@ -21,8 +21,8 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .gamepad-help { position:fixed; z-index:20; left:50%; bottom:16px; max-width:calc(100vw - 24px); transform:translateX(-50%); padding:10px 16px; border:1px solid #ffffff3d; border-radius:999px; background:var(--surface); color:var(--text); box-shadow:0 4px 18px #0008; font-size:14px; text-align:center; }
 nav { display:flex; justify-content:space-between; align-items:center; padding:18px 0; }
 .site-nav { position:sticky; top:0; z-index:30; min-height:76px; border-bottom:1px solid #ffffff0d; background:#0D1822ed; backdrop-filter:blur(16px); }
-.logo { font-family:"Space Grotesk",ui-sans-serif,system-ui,sans-serif; font-size:26px; font-weight:700; }
-.logo b { color:var(--accent); }
+.logo { display:flex; flex:0 0 auto; align-items:center; }
+.logo img { display:block; width:56px; height:56px; object-fit:contain; }
 .primary-nav,.nav-links { display:flex; align-items:center; gap:clamp(12px,2.4vw,32px); }
 .primary-nav { margin-left:auto; margin-right:clamp(16px,4vw,52px); }
 .nav-anchor { color:var(--muted); font-size:14px; text-decoration:none; transition:color .15s ease; }
@@ -863,7 +863,7 @@ footer { border-top:1px solid var(--border); padding:32px 0 48px; color:var(--mu
   .page { padding:0 16px calc(88px + env(safe-area-inset-bottom,0px)); }
   .page.has-mobile-game-options { padding-bottom:calc(220px + env(safe-area-inset-bottom,0px)); }
   .site-nav { min-height:64px; flex-wrap:wrap; gap:8px; padding:10px 0; }
-  .site-nav .logo { font-size:23px; }
+  .site-nav .logo img { width:48px; height:48px; }
   .primary-nav { display:none; }
   .site-nav .nav-links { min-width:0; flex:1 1 auto; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
   .site-nav .nav-links > .link { min-height:40px; padding:0 8px; font-size:14px; }

@@ -7789,7 +7789,9 @@ function HomeApp() {
     <div id="home" className={`page${showSelectedGameOptions && selectedGame ? " has-mobile-game-options" : ""}${gameFocus ? " game-focus" : ""}${roomFocus ? " room-focus" : ""}${practiceRoomsFocus ? " practice-rooms-focus" : ""}${predictionFocus ? " prediction-focus" : ""}${adminFocus ? " admin-focus" : ""}`}>
       <ControllerNavigation disabled={Boolean(soloGameOpen || activeGame)} />
       <nav className="site-nav">
-        <span className="logo">Aus<b>Play</b></span>
+        <a className="logo" href="#home" aria-label="AusPlay home">
+          <img src="/GoldenAusPlay%20AppLogo.png" alt="AusPlay" />
+        </a>
         <div className="primary-nav" aria-label="Main navigation">
           <a className="nav-anchor" href="#home">Home</a>
           <a className="nav-anchor" href="#games">Games</a>
