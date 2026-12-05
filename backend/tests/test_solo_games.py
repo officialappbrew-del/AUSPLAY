@@ -101,6 +101,32 @@ class SoloGamesTests(unittest.TestCase):
         self.assertEqual(len(next_state["session"]["state"]["moves"]), 2)
         self.assertTrue(next_state["session"]["viewer"]["is_turn"])
 
+    def test_guest_whot_start_returns_cards_for_the_solo_board(self):
+        with self.session_factory() as db:
+            result = main.start_guest_solo_game(
+                "whot",
+                main.SoloGameStart(level=1, difficulty="medium"),
+                db,
+            )
+
+        game = result["session"]
+        guest_id = game["viewer"]["user_id"]
+        guest = next(
+            player for player in game["state"]["players"]
+            if player["user_id"] == guest_id
+        )
+        computer = next(
+            player for player in game["state"]["players"]
+            if player["user_id"] != guest_id
+        )
+        self.assertEqual(game["game_id"], "whot")
+        self.assertEqual(game["status"], "active")
+        self.assertGreater(guest["card_count"], 0)
+        self.assertEqual(len(guest["hand"]), guest["card_count"])
+        self.assertEqual(computer["hand"], [])
+        self.assertGreater(computer["card_count"], 0)
+        self.assertIsNotNone(game["state"]["discard_top"])
+
     def test_guest_solo_actions_require_the_session_token(self):
         with self.session_factory() as db:
             result = main.start_guest_solo_game(

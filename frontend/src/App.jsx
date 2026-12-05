@@ -5411,10 +5411,15 @@ function SoloGame({ token, gameId, username, rulebook, onClose, isGuest = false 
       setHighestLevel(1);
       setLevel(1);
       setDifficulty("medium");
-      setGame(null);
-      setLoading(false);
-      setPending(false);
       setError("");
+      if (gameId === "whot") {
+        setLoading(true);
+        void startGame(1, "medium");
+      } else {
+        setGame(null);
+        setLoading(false);
+        setPending(false);
+      }
       return () => {
         stopped = true;
       };
@@ -5423,9 +5428,19 @@ function SoloGame({ token, gameId, username, rulebook, onClose, isGuest = false 
     setPending(Boolean(game));
     setError("");
     api.getCurrentSoloGame(token, gameId)
-      .then(({ session: current, progress }) => {
+      .then(async ({ session: current, progress }) => {
         if (stopped) return;
         setHighestLevel(progress.highest_level);
+        if (gameId === "whot" && current?.status !== "active") {
+          if (!current) {
+            window.sessionStorage.removeItem(soloGameCacheKey(username, gameId));
+          }
+          await startGame(
+            current?.level || progress.highest_level,
+            current?.difficulty || "medium",
+          );
+          return;
+        }
         setLevel(current?.status === "active" ? current.level : progress.highest_level);
         setDifficulty(current?.difficulty || "medium");
         setGame(current);
@@ -5470,6 +5485,7 @@ function SoloGame({ token, gameId, username, rulebook, onClose, isGuest = false 
       setError(err.message);
     } finally {
       setPending(false);
+      setLoading(false);
     }
   }
 
@@ -5589,15 +5605,17 @@ function SoloGame({ token, gameId, username, rulebook, onClose, isGuest = false 
           </label>
         </div>
         <div className="room-actions">
-          <ActionButton
-            className="game-icon-button"
-            aria-label="Start a new game"
-            title="New game"
-            onClick={requestNewGame}
-            disabled={pending}
-          >
-            <GameActionIcon action="new-game" />
-          </ActionButton>
+          {game?.status === "active" && (
+            <ActionButton
+              className="game-icon-button"
+              aria-label="Start a new game"
+              title="New game"
+              onClick={requestNewGame}
+              disabled={pending}
+            >
+              <GameActionIcon action="new-game" />
+            </ActionButton>
+          )}
           <ActionButton
             className="game-icon-button quit-game-button"
             aria-label="Quit game"
@@ -5635,14 +5653,14 @@ function SoloGame({ token, gameId, username, rulebook, onClose, isGuest = false 
         <p className="login-prompt">Loading your saved solo game...</p>
       ) : !game || game.status !== "active" ? (
         <div className="solo-level-controls">
+          <p>Start level {level} to play {gameName} against the computer.</p>
           <ActionButton
-            className="game-icon-button"
-            aria-label={`Start level ${level}`}
-            title={`Start level ${level}`}
+            className="btn"
+            aria-label={`Start ${gameName} level ${level}`}
             onClick={() => void startGame()}
             disabled={pending}
           >
-            <GameActionIcon action="new-game" />
+            {pending ? "Starting game..." : `Start level ${level}`}
           </ActionButton>
         </div>
       ) : (
