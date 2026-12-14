@@ -74,7 +74,6 @@ const GAME_ARTWORK = {
   golf: "/game-art/golf.svg",
   ludo: "/game-art/ludo.svg",
   polo: "/game-art/polo.svg",
-  ps5: "/game-art/ps5.svg",
   snooker: "/game-art/snooker.svg",
   whot: "/game-art/whot.svg",
 };
@@ -6065,13 +6064,6 @@ const INITIAL_GAMES = [
   { id: "golf", name: "Golf", players: "2-4", playable: true },
   { id: "ludo", name: "Ludo", players: "2-4", playable: true },
   { id: "polo", name: "Polo", players: "2", playable: true },
-  {
-    id: "ps5",
-    name: "DualSense Controller",
-    players: "1",
-    playable: false,
-    description: "Connect a DualSense controller to your computer to play AusPlay games in your browser.",
-  },
   { id: "snooker", name: "Snooker", players: "2", playable: true },
   { id: "whot", name: "Whot", players: "2-4", playable: true },
 ];
@@ -8081,7 +8073,7 @@ function HomeApp() {
                 disabled={!g.playable}
               >
                 {g.id === "football"
-                  ? "Choose Football mode"
+                  ? "Play"
                   : g.soloOnly
                     ? "Play solo"
                     : g.playable

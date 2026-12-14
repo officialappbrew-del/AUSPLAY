@@ -69,118 +69,331 @@ function drawFootballer(context, player, selected) {
   const isGoalkeeper = player.position === "goalkeeper";
   const jersey = isGoalkeeper
     ? isHome ? "#2ac082" : "#ff765f"
-    : isHome ? "#f5c84b" : "#f1f5f8";
-  const shorts = isHome ? "#1b2b45" : "#26435b";
-  const socks = isHome ? "#f8d660" : "#e8edf2";
-  const skin = "#bd8059";
+    : isHome ? "#f2c64a" : "#e9eef2";
+  const shorts = isHome ? "#182b46" : "#263e57";
+  const socks = isHome ? "#f5d875" : "#e8edf2";
+  const skinTones = ["#8b563c", "#a96c4b", "#bd8059", "#d39a72"];
+  const hairTones = ["#211a18", "#34251f", "#59402d", "#191d24"];
+  const paletteIndex = (player.number + (isHome ? 0 : 2)) % skinTones.length;
+  const skin = skinTones[paletteIndex];
+  const hair = hairTones[(player.number * 3 + (isHome ? 1 : 0)) % hairTones.length];
+  const trim = isHome ? "#fff0a8" : "#8fa2b2";
+  const shirtHighlight = isGoalkeeper
+    ? isHome ? "#63d9a8" : "#ff9a86"
+    : isHome ? "#ffdc68" : "#ffffff";
+  const shirtShadow = isGoalkeeper
+    ? isHome ? "#177a60" : "#bd4c3a"
+    : isHome ? "#c99728" : "#aebac5";
+  const bootColor = isHome ? "#f4f4f4" : "#1a1a1a";
+  const bootAccent = isHome ? "#f2c64a" : "#e9eef2";
+
+  // Animation: use player.speed if available, else a subtle idle bob
+  const speed = typeof player.speed === "number" ? Math.min(player.speed, 4) : 0;
+  const anim = (player.animPhase || 0) + performance.now() * 0.012 * (0.4 + speed * 0.35);
+  const legSwing = Math.sin(anim) * (2 + speed * 1.6);
+  const armSwing = Math.sin(anim + Math.PI) * (1.5 + speed * 1.2);
+  const bob = Math.cos(anim * 2) * (0.4 + speed * 0.3);
 
   context.save();
   context.translate(player.x, player.y);
   context.rotate(player.facing || 0);
 
-  context.fillStyle = "#07150d66";
+  // Ground shadow (soft, layered)
+  context.fillStyle = "rgba(4, 16, 10, 0.35)";
   context.beginPath();
-  context.ellipse(-1, 7, 17, 7, 0, 0, Math.PI * 2);
+  context.ellipse(-2, 10, 21, 9.5, 0, 0, Math.PI * 2);
   context.fill();
+  context.fillStyle = "rgba(4, 16, 10, 0.22)";
+  context.beginPath();
+  context.ellipse(-2, 11, 15, 6, 0, 0, Math.PI * 2);
+  context.fill();
+
+  // Selection ring
+  if (selected) {
+    context.strokeStyle = "rgba(255, 240, 168, 0.95)";
+    context.lineWidth = 2;
+    context.setLineDash([5, 3]);
+    context.beginPath();
+    context.ellipse(-1, 2, 24, 16, 0, 0, Math.PI * 2);
+    context.stroke();
+    context.setLineDash([]);
+    context.strokeStyle = "rgba(255, 240, 168, 0.35)";
+    context.lineWidth = 5;
+    context.beginPath();
+    context.ellipse(-1, 2, 24, 16, 0, 0, Math.PI * 2);
+    context.stroke();
+  }
 
   context.lineCap = "round";
   context.lineJoin = "round";
-  context.lineWidth = 4;
-  context.strokeStyle = shorts;
-  context.beginPath();
-  context.moveTo(-5, -4);
-  context.lineTo(-10, -7);
-  context.lineTo(-15, -8);
-  context.moveTo(-5, 4);
-  context.lineTo(-10, 7);
-  context.lineTo(-15, 8);
-  context.stroke();
 
-  context.lineWidth = 2;
-  context.strokeStyle = socks;
-  context.beginPath();
-  context.moveTo(-10, -7);
-  context.lineTo(-15, -8);
-  context.moveTo(-10, 7);
-  context.lineTo(-15, 8);
-  context.stroke();
-  context.lineWidth = 3;
-  context.strokeStyle = "#17202a";
-  context.beginPath();
-  context.moveTo(-15, -8);
-  context.lineTo(-19, -9);
-  context.moveTo(-15, 8);
-  context.lineTo(-19, 9);
-  context.stroke();
+  // ---- LEGS (behind body) ----
+  const drawLeg = (side, swing) => {
+    const hipX = -4;
+    const hipY = side * 4.5;
+    const kneeX = -9 - swing * 0.35;
+    const kneeY = side * 6.5;
+    const ankleX = -14 - swing * 0.6;
+    const ankleY = side * 7.2;
 
-  context.fillStyle = shorts;
+    // Thigh (shorts)
+    context.strokeStyle = shorts;
+    context.lineWidth = 5.2;
+    context.beginPath();
+    context.moveTo(hipX, hipY);
+    context.quadraticCurveTo((hipX + kneeX) / 2, (hipY + kneeY) / 2 - side * 0.6, kneeX, kneeY);
+    context.stroke();
+
+    // Sock
+    context.strokeStyle = socks;
+    context.lineWidth = 3.6;
+    context.beginPath();
+    context.moveTo(kneeX, kneeY);
+    context.lineTo(ankleX, ankleY);
+    context.stroke();
+
+    // Sock trim
+    context.strokeStyle = trim;
+    context.lineWidth = 0.9;
+    context.beginPath();
+    context.moveTo(kneeX + 0.5, kneeY);
+    context.lineTo(kneeX - 1.5, kneeY + side * 0.4);
+    context.stroke();
+
+    // Boot
+    context.fillStyle = bootColor;
+    context.beginPath();
+    context.ellipse(ankleX - 2.2, ankleY + side * 0.3, 3.4, 2.1, side * 0.25, 0, Math.PI * 2);
+    context.fill();
+    context.strokeStyle = "rgba(0,0,0,0.45)";
+    context.lineWidth = 0.8;
+    context.stroke();
+    // Boot accent
+    context.strokeStyle = bootAccent;
+    context.lineWidth = 0.9;
+    context.beginPath();
+    context.moveTo(ankleX - 3.8, ankleY + side * 0.3);
+    context.lineTo(ankleX - 0.8, ankleY + side * 0.2);
+    context.stroke();
+  };
+
+  drawLeg(-1, legSwing);
+  drawLeg(1, -legSwing);
+
+  // ---- ARMS (behind torso, slightly offset) ----
+  const drawArm = (side, swing) => {
+    const shoulderX = 1;
+    const shoulderY = side * 5.2;
+    const elbowX = -2.5 - swing * 0.3;
+    const elbowY = side * 8.6;
+    const handX = -6 - swing * 0.5;
+    const handY = side * 10.2;
+
+    // Sleeve
+    context.strokeStyle = jersey;
+    context.lineWidth = 3.2;
+    context.beginPath();
+    context.moveTo(shoulderX, shoulderY);
+    context.lineTo(elbowX, elbowY);
+    context.stroke();
+
+    // Sleeve cuff
+    context.strokeStyle = trim;
+    context.lineWidth = 1.1;
+    context.beginPath();
+    context.moveTo(elbowX, elbowY);
+    context.lineTo(elbowX - 1.2, elbowY + side * 0.6);
+    context.stroke();
+
+    // Forearm (skin)
+    context.strokeStyle = skin;
+    context.lineWidth = 2.6;
+    context.beginPath();
+    context.moveTo(elbowX, elbowY);
+    context.lineTo(handX, handY);
+    context.stroke();
+
+    // Hand
+    context.fillStyle = skin;
+    context.beginPath();
+    context.arc(handX, handY, 1.6, 0, Math.PI * 2);
+    context.fill();
+    context.strokeStyle = "rgba(0,0,0,0.25)";
+    context.lineWidth = 0.5;
+    context.stroke();
+  };
+
+  drawArm(-1, armSwing);
+  drawArm(1, -armSwing);
+
+  // ---- TORSO ----
+  const torsoGrad = context.createLinearGradient(-8, -8, 6, 8);
+  torsoGrad.addColorStop(0, shirtShadow);
+  torsoGrad.addColorStop(0.35, jersey);
+  torsoGrad.addColorStop(0.65, shirtHighlight);
+  torsoGrad.addColorStop(1, jersey);
+  context.fillStyle = torsoGrad;
   context.beginPath();
-  context.moveTo(-7, -7);
-  context.lineTo(1, -6);
-  context.lineTo(0, 6);
-  context.lineTo(-7, 7);
+  context.moveTo(4, -4.2);
+  context.quadraticCurveTo(3.4, -8.4, -0.6, -8.6);
+  context.quadraticCurveTo(-4, -8.2, -6.2, -6.6);
+  context.lineTo(-9.2, -4.2);
+  context.lineTo(-7.4, 0);
+  context.lineTo(-9.2, 4.2);
+  context.lineTo(-6.2, 6.6);
+  context.quadraticCurveTo(-4, 8.2, -0.6, 8.6);
+  context.quadraticCurveTo(3.4, 8.4, 4, 4.2);
   context.closePath();
   context.fill();
-
-  context.strokeStyle = skin;
-  context.lineWidth = 4;
-  context.beginPath();
-  context.moveTo(0, -6);
-  context.lineTo(-4, -10);
-  context.lineTo(-8, -9);
-  context.moveTo(0, 6);
-  context.lineTo(-4, 10);
-  context.lineTo(-8, 9);
+  context.strokeStyle = isHome ? "#8a6a1c" : "#5f7181";
+  context.lineWidth = 1;
   context.stroke();
 
-  context.fillStyle = jersey;
+  // Jersey stripes / kit pattern
+  context.save();
   context.beginPath();
-  context.moveTo(5, -5);
-  context.lineTo(1, -9);
-  context.lineTo(-6, -7);
-  context.lineTo(-9, -3);
-  context.lineTo(-7, 0);
-  context.lineTo(-9, 3);
-  context.lineTo(-6, 7);
-  context.lineTo(1, 9);
-  context.lineTo(5, 5);
+  context.moveTo(4, -4.2);
+  context.quadraticCurveTo(3.4, -8.4, -0.6, -8.6);
+  context.quadraticCurveTo(-4, -8.2, -6.2, -6.6);
+  context.lineTo(-9.2, -4.2);
+  context.lineTo(-7.4, 0);
+  context.lineTo(-9.2, 4.2);
+  context.lineTo(-6.2, 6.6);
+  context.quadraticCurveTo(-4, 8.2, -0.6, 8.6);
+  context.quadraticCurveTo(3.4, 8.4, 4, 4.2);
   context.closePath();
-  context.fill();
-  context.strokeStyle = isHome ? "#9a741e" : "#708394";
+  context.clip();
+
+  // Vertical stripes (subtle)
+  context.strokeStyle = isHome ? "rgba(255,255,255,0.10)" : "rgba(0,0,0,0.06)";
   context.lineWidth = 1.2;
+  for (let i = -6; i <= 2; i += 2) {
+    context.beginPath();
+    context.moveTo(i, -9);
+    context.lineTo(i - 1.5, 9);
+    context.stroke();
+  }
+
+  // Collar
+  context.strokeStyle = trim;
+  context.lineWidth = 1.3;
+  context.beginPath();
+  context.moveTo(1.4, -6.2);
+  context.quadraticCurveTo(-0.8, -7.4, -2.6, -5.6);
+  context.moveTo(1.4, 6.2);
+  context.quadraticCurveTo(-0.8, 7.4, -2.6, 5.6);
   context.stroke();
 
-  context.fillStyle = isHome ? "#fff0a8" : "#536b81";
-  context.font = "bold 7px system-ui, sans-serif";
+  // Chest sponsor block
+  context.fillStyle = "rgba(255,255,255,0.16)";
+  context.beginPath();
+  context.roundRect(-5.2, -2.6, 4.2, 5.2, 1.1);
+  context.fill();
+  context.strokeStyle = "rgba(0,0,0,0.18)";
+  context.lineWidth = 0.6;
+  context.stroke();
+
+  context.restore();
+
+  // Number on chest/back
+  context.fillStyle = trim;
+  context.font = "700 5.4px system-ui, sans-serif";
   context.textAlign = "center";
   context.textBaseline = "middle";
-  context.fillText(String(player.number), -2, 0);
+  context.fillText(String(player.number), -2.2, 0.4);
 
-  context.fillStyle = "#403027";
+  // ---- HEAD ----
+  const headY = bob;
+  // Neck
+  context.strokeStyle = skin;
+  context.lineWidth = 3.2;
   context.beginPath();
-  context.arc(7, 0, 4.4, 0, Math.PI * 2);
+  context.moveTo(5.4, headY);
+  context.lineTo(7.4, headY);
+  context.stroke();
+
+  // Head base
+  const headGrad = context.createRadialGradient(11.5, -1.4 + headY, 0.5, 10.4, headY, 5.4);
+  headGrad.addColorStop(0, "#ffffff30");
+  headGrad.addColorStop(0.35, skin);
+  headGrad.addColorStop(1, "#00000022");
+  context.fillStyle = headGrad;
+  context.beginPath();
+  context.ellipse(10.4, headY, 5.3, 4.8, 0, 0, Math.PI * 2);
   context.fill();
+  context.strokeStyle = "rgba(40, 24, 18, 0.7)";
+  context.lineWidth = 0.7;
+  context.stroke();
+
+  // Ear
   context.fillStyle = skin;
   context.beginPath();
-  context.arc(8, 0, 3.2, 0, Math.PI * 2);
+  context.ellipse(7.6, headY + 0.2, 1.2, 1.6, 0, 0, Math.PI * 2);
   context.fill();
+  context.strokeStyle = "rgba(40,24,18,0.4)";
+  context.lineWidth = 0.4;
+  context.stroke();
 
+  // Hair (top-back cap)
+  context.fillStyle = hair;
+  context.beginPath();
+  context.moveTo(6.4, -3.4 + headY);
+  context.quadraticCurveTo(8.2, -6.4 + headY, 11.2, -4.4 + headY);
+  context.quadraticCurveTo(14.6, -2.6 + headY, 14.2, 0.4 + headY);
+  context.quadraticCurveTo(11.6, -1.4 + headY, 9.8, -1.2 + headY);
+  context.quadraticCurveTo(7.8, -1.0 + headY, 6.4, -3.4 + headY);
+  context.fill();
+  // Hair highlight
+  context.strokeStyle = "rgba(255,255,255,0.22)";
+  context.lineWidth = 0.7;
+  context.beginPath();
+  context.moveTo(8.2, -3.8 + headY);
+  context.quadraticCurveTo(10.2, -4.6 + headY, 12.2, -3.2 + headY);
+  context.stroke();
+
+  // Face features (subtle, top-down)
+  context.fillStyle = "rgba(20, 14, 10, 0.75)";
+  // Eyes (small dots, slightly forward-facing)
+  context.beginPath();
+  context.arc(12.6, -1.2 + headY, 0.55, 0, Math.PI * 2);
+  context.arc(12.6, 1.2 + headY, 0.55, 0, Math.PI * 2);
+  context.fill();
+  // Brows
+  context.strokeStyle = "rgba(20, 14, 10, 0.55)";
+  context.lineWidth = 0.5;
+  context.beginPath();
+  context.moveTo(12.0, -2.0 + headY);
+  context.lineTo(13.2, -1.8 + headY);
+  context.moveTo(12.0, 2.0 + headY);
+  context.lineTo(13.2, 1.8 + headY);
+  context.stroke();
+  // Mouth
+  context.strokeStyle = "rgba(90, 40, 30, 0.7)";
+  context.lineWidth = 0.55;
+  context.beginPath();
+  context.moveTo(12.9, 0.1 + headY);
+  context.lineTo(12.9, 0.9 + headY);
+  context.stroke();
+
+  // Yellow card indicator (floating above)
   if (player.yellowCards > 0) {
+    context.save();
+    context.translate(-2, -15);
     context.fillStyle = "#ffd23f";
-    context.fillRect(-1, -13, 5, 7);
+    context.beginPath();
+    context.roundRect(-2.6, -3.6, 5.2, 7.2, 1);
+    context.fill();
     context.strokeStyle = "#17202a";
     context.lineWidth = 0.8;
-    context.strokeRect(-1, -13, 5, 7);
+    context.stroke();
+    context.fillStyle = "#17202a";
+    context.font = "700 4px system-ui, sans-serif";
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.fillText(String(player.yellowCards), 0, 0.2);
+    context.restore();
   }
-  if (selected) {
-    context.fillStyle = "#fff0a8";
-    context.beginPath();
-    context.moveTo(-23, 0);
-    context.lineTo(-18, -4);
-    context.lineTo(-18, 4);
-    context.closePath();
-    context.fill();
-  }
+
   context.restore();
 }
 

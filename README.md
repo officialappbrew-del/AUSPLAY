@@ -28,7 +28,8 @@ best-of-three frame scorecard; players enter their frame points in turn, and the
 two frame wins takes the match. Polo and Snooker scorecard results are self-reported for friendly
 practice.
 
-Football is an early local 11-a-side match against the computer. It now has two 45-minute halves
+Football is listed once in the catalogue; choose whether to play its local computer match or
+create/join a free online room. The local mode is an 11-a-side match against the computer with two 45-minute halves
 on an accelerated six-minute match clock, a halftime ends switch, goals, goalkeeper saves, and a
 full-time result. The match includes throw-ins, corner and goal kicks, free kicks for offside or
 fouls from behind, penalty kicks for fouls in the penalty area, advantage play, yellow cards, red

@@ -1,7 +1,12 @@
 export function mergeGameCatalogue(serverGames, localGames) {
-  const serverGameIds = new Set(serverGames.map((game) => game.id));
+  const availableServerGames = serverGames.filter((game) => game.id !== "ps5");
+  const serverGameIds = new Set(availableServerGames.map((game) => game.id));
   const localExtras = localGames.filter(
-    (game) => (!game.playable || game.soloOnly) && !serverGameIds.has(game.id),
+    (game) => (
+      game.id !== "ps5"
+      && (!game.playable || game.soloOnly)
+      && !serverGameIds.has(game.id)
+    ),
   );
-  return [...serverGames, ...localExtras];
+  return [...availableServerGames, ...localExtras];
 }

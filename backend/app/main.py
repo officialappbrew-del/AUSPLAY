@@ -1776,13 +1776,6 @@ def games():
             "playable": True,
             "description": "Play a full 11-a-side match against the computer or create a free online room.",
         },
-        {
-            "id": "ps5",
-            "name": "DualSense Controller",
-            "players": "1",
-            "playable": False,
-            "description": "Connect a DualSense controller to your computer to play AusPlay games in your browser.",
-        },
         {"id": "snooker", "name": "Snooker", "players": "2", "playable": True},
     ]
 
