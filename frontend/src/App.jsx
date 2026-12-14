@@ -87,6 +87,7 @@ const COMPUTER_DIFFICULTIES = ["easy", "medium", "hard"];
 const RESUMABLE_SOLO_GAME_IDS = new Set([
   "chess",
   "draughts",
+  "football",
   "golf",
   "ludo",
   "penalty-shootout",
@@ -6056,22 +6057,14 @@ const INITIAL_GAMES = [
   { id: "draughts", name: "Draughts", players: "2", playable: true },
   {
     id: "football",
-    name: "Online Football",
+    name: "Football",
     players: "2",
     playable: true,
-    description: "Control a full 11-player team in a free online match.",
+    description: "Play a full 11-a-side match against the computer or create a free online room.",
   },
   { id: "golf", name: "Golf", players: "2-4", playable: true },
   { id: "ludo", name: "Ludo", players: "2-4", playable: true },
   { id: "polo", name: "Polo", players: "2", playable: true },
-  {
-    id: "penalty-shootout",
-    name: "Football",
-    players: "11 v 11",
-    playable: true,
-    soloOnly: true,
-    description: "Play a full 11-a-side match against the computer with your PS4 controller.",
-  },
   {
     id: "ps5",
     name: "DualSense Controller",
@@ -6086,11 +6079,10 @@ const INITIAL_GAMES = [
 const GAME_DESCRIPTIONS = {
   chess: "Plan ahead in a classic strategy match.",
   draughts: "Capture pieces and crown your kings.",
-  football: "Control a full 11-player team in a free online match.",
+  football: "Play a full 11-a-side match against the computer or create a free online room.",
   golf: "Aim, choose your club and master a physics-driven nine-hole course.",
   ludo: "Race your tokens home with fair server-rolled dice.",
   polo: "Ride, swing your mallet, and score in a real-time Polo match.",
-  "penalty-shootout": "Play an 11-a-side match against the computer.",
   snooker: "Aim, control power and pot balls in a best-of-three match.",
   whot: "Match suits, play action cards, and empty your hand.",
 };
@@ -8044,10 +8036,8 @@ function HomeApp() {
             <article
               className={`card game-card${g.playable ? " selectable" : ""}${selectedGameFilter === g.id ? " selected" : ""}`}
               key={g.id}
-              aria-label={`${g.name}${g.id === "penalty-shootout"
-                ? ", 11-a-side football against the computer"
-                : g.id === "football"
-                  ? ", 11-a-side football for two online players"
+              aria-label={`${g.name}${g.id === "football"
+                ? ", choose computer or online room"
                 : g.soloOnly
                   ? ", solo practice"
                   : g.playable
@@ -8062,10 +8052,8 @@ function HomeApp() {
                 )}
               </div>
               <span className={`game-availability ${g.playable ? "ready" : ""}`}>
-                {g.id === "penalty-shootout"
-                  ? "11-a-side · vs computer"
-                  : g.id === "football"
-                    ? "Online 1v1"
+                {g.id === "football"
+                  ? "11-a-side · choose your mode"
                   : g.soloOnly
                     ? "Solo practice"
                     : g.playable
@@ -8075,10 +8063,8 @@ function HomeApp() {
               <div className="game-card-copy">
                 <h3>{g.name}</h3>
                 <span className="game-player-count">
-                  {g.id === "penalty-shootout"
-                    ? "11 players per team"
-                    : g.id === "football"
-                      ? "11 players per team · 2 players online"
+                  {g.id === "football"
+                    ? "11 players per team · vs computer or online"
                     : g.soloOnly
                       ? "Solo practice"
                       : g.playable
@@ -8094,10 +8080,8 @@ function HomeApp() {
                 ) : undefined}
                 disabled={!g.playable}
               >
-                {g.id === "penalty-shootout"
-                  ? "Play Football"
-                  : g.id === "football"
-                    ? "Play online"
+                {g.id === "football"
+                  ? "Choose Football mode"
                   : g.soloOnly
                     ? "Play solo"
                     : g.playable
@@ -8110,17 +8094,39 @@ function HomeApp() {
         {selectedGame && showSelectedGameOptions && (
           <div className="selected-game-options">
             <div>
-              <p className="eyebrow">PLAY {selectedGame.name.toUpperCase()}</p>
-              <p>Choose how you want to play this game.</p>
+              <p className="eyebrow">
+                {selectedGame.id === "football"
+                  ? "CHOOSE FOOTBALL MODE"
+                  : `PLAY ${selectedGame.name.toUpperCase()}`}
+              </p>
+              <p>
+                {selectedGame.id === "football"
+                  ? "Play a quick match against the computer or create/join a free online room."
+                  : "Choose how you want to play this game."}
+              </p>
             </div>
             <div className="selected-game-buttons">
-              <ActionButton className="btn" onClick={playSelectedGameWithOthers}>
-                Play with others
-              </ActionButton>
-              {selectedGame.id !== "football" && (
-                <ActionButton className="btn" onClick={() => openSoloGame(selectedGame.id)}>
-                  Play {selectedGame.name} solo vs computer
-                </ActionButton>
+              {selectedGame.id === "football" ? (
+                <>
+                  <ActionButton
+                    className="btn"
+                    onClick={() => openSoloGame("football")}
+                  >
+                    Play vs computer
+                  </ActionButton>
+                  <ActionButton className="btn" onClick={playSelectedGameWithOthers}>
+                    Create or join online room
+                  </ActionButton>
+                </>
+              ) : (
+                <>
+                  <ActionButton className="btn" onClick={playSelectedGameWithOthers}>
+                    Play with others
+                  </ActionButton>
+                  <ActionButton className="btn" onClick={() => openSoloGame(selectedGame.id)}>
+                    Play {selectedGame.name} solo vs computer
+                  </ActionButton>
+                </>
               )}
             </div>
           </div>
@@ -8211,7 +8217,7 @@ function HomeApp() {
           key={`solo-${soloGameGuest ? "guest" : session?.username}-${soloGameId}`}
           onExit={quitSoloGame}
         >
-          {soloGameId === "penalty-shootout" ? (
+          {soloGameId === "football" || soloGameId === "penalty-shootout" ? (
             <FootballGame
               playerName={
                 soloGameGuest

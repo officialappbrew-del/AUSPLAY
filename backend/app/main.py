@@ -1771,10 +1771,10 @@ def games():
         {"id": "polo", "name": "Polo", "players": "2", "playable": True},
         {
             "id": "football",
-            "name": "Football 1v1",
+            "name": "Football",
             "players": "2",
             "playable": True,
-            "description": "Control a full 11-player team in a free online match.",
+            "description": "Play a full 11-a-side match against the computer or create a free online room.",
         },
         {
             "id": "ps5",
