@@ -88,7 +88,7 @@ function drawFootballer(context, player, selected) {
   const bootAccent = isHome ? "#f2c64a" : "#e9eef2";
 
   // Animation: use player.speed if available, else a subtle idle bob
-  const speed = typeof player.speed === "number" ? Math.min(player.speed, 4) : 0;
+  const speed = typeof player.speed === "number" ? Math.max(0, Math.min(player.speed, 6)) : 0;
   const anim = (player.animPhase || 0) + performance.now() * 0.012 * (0.4 + speed * 0.35);
   const legSwing = Math.sin(anim) * (2 + speed * 1.6);
   const armSwing = Math.sin(anim + Math.PI) * (1.5 + speed * 1.2);
@@ -99,29 +99,39 @@ function drawFootballer(context, player, selected) {
   context.rotate(player.facing || 0);
 
   // Ground shadow (soft, layered)
-  context.fillStyle = "rgba(4, 16, 10, 0.35)";
+  const outerShadow = context.createRadialGradient(-2, 10, 2, -2, 10, 21);
+  outerShadow.addColorStop(0, "rgba(4, 16, 10, 0.38)");
+  outerShadow.addColorStop(1, "rgba(4, 16, 10, 0)");
+  context.fillStyle = outerShadow;
   context.beginPath();
   context.ellipse(-2, 10, 21, 9.5, 0, 0, Math.PI * 2);
   context.fill();
-  context.fillStyle = "rgba(4, 16, 10, 0.22)";
+  const innerShadow = context.createRadialGradient(-2, 11, 1, -2, 11, 15);
+  innerShadow.addColorStop(0, "rgba(4, 16, 10, 0.28)");
+  innerShadow.addColorStop(1, "rgba(4, 16, 10, 0)");
+  context.fillStyle = innerShadow;
   context.beginPath();
   context.ellipse(-2, 11, 15, 6, 0, 0, Math.PI * 2);
   context.fill();
 
   // Selection ring
   if (selected) {
+    context.save();
     context.strokeStyle = "rgba(255, 240, 168, 0.95)";
+    context.lineWidth = 5;
+    context.shadowColor = "rgba(255, 240, 168, 0.55)";
+    context.shadowBlur = 9;
+    context.beginPath();
+    context.ellipse(-1, 2, 24, 16, 0, 0, Math.PI * 2);
+    context.stroke();
+    context.shadowBlur = 0;
     context.lineWidth = 2;
     context.setLineDash([5, 3]);
     context.beginPath();
     context.ellipse(-1, 2, 24, 16, 0, 0, Math.PI * 2);
     context.stroke();
     context.setLineDash([]);
-    context.strokeStyle = "rgba(255, 240, 168, 0.35)";
-    context.lineWidth = 5;
-    context.beginPath();
-    context.ellipse(-1, 2, 24, 16, 0, 0, Math.PI * 2);
-    context.stroke();
+    context.restore();
   }
 
   context.lineCap = "round";

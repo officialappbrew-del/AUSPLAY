@@ -20,18 +20,36 @@ test("starts a full 11-a-side match with the human team in possession", () => {
   assert.equal(match.players.filter((player) => player.team === "home").length, 11);
   assert.equal(match.players.filter((player) => player.team === "away").length, 11);
   assert.equal(match.ball.owner.team, "home");
+  assert.ok(match.players.every((player) => player.speed === 0));
+  assert.ok(match.players.every((player) => Number.isFinite(player.animPhase)));
+  assert.equal(selectedFootballPlayer(match, "away").team, "away");
 });
 
 test("moves the selected player and keeps the ball with its carrier", () => {
   const match = createFootballMatch();
   const player = selectedFootballPlayer(match);
   const startX = player.x;
+  const startAnimPhase = player.animPhase;
 
   stepFootballMatch(match, 0.05, { x: 1, y: 0 });
 
   assert.ok(player.x > startX);
+  assert.ok(player.speed > 0 && player.speed <= 6);
+  assert.notEqual(player.animPhase, startAnimPhase);
+  assert.equal(player.facing, 0);
   assert.equal(match.ball.owner.playerId, player.id);
   assert.equal(match.ball.x, player.x + 18);
+});
+
+test("updates movement facing and animation phase for vertical movement", () => {
+  const match = createFootballMatch();
+  const player = selectedFootballPlayer(match);
+
+  stepFootballMatch(match, 0.05, { x: 0, y: 1 });
+
+  assert.ok(player.y > 340);
+  assert.ok(Math.abs(player.facing - Math.PI / 2) < 0.001);
+  assert.ok(player.animPhase > 0);
 });
 
 test("passes release possession and move the ball toward a teammate", () => {
@@ -209,6 +227,19 @@ test("through passes target the home team's current attacking direction", () => 
   assert.ok(match.ball.vx < 0);
 });
 
+test("uses shot aim to change the ball's vertical direction", () => {
+  const upward = createFootballMatch();
+  const downward = createFootballMatch();
+  selectedFootballPlayer(upward).y = 340;
+  selectedFootballPlayer(downward).y = 340;
+
+  performFootballAction(upward, "shoot", { y: -1 });
+  performFootballAction(downward, "shoot", { y: 1 });
+
+  assert.ok(upward.ball.vy < 0);
+  assert.ok(downward.ball.vy > 0);
+});
+
 test("awards a penalty when a foul occurs in the defending team's box", () => {
   const match = createFootballMatch();
   const tackler = selectedFootballPlayer(match);
@@ -357,12 +388,24 @@ test("changes player movement speed when switching team tactics", () => {
 
   assert.equal(setFootballTactic(attacking, "attacking"), true);
   assert.equal(setFootballTactic(attacking, "invalid"), false);
+  assert.equal(setFootballTactic(attacking, "defensive", "away"), true);
+  assert.equal(attacking.tactics.away, "defensive");
   stepFootballMatch(balanced, 0.05, { x: 1 });
   stepFootballMatch(attacking, 0.05, { x: 1 });
 
   assert.ok(
     selectedFootballPlayer(attacking).x > selectedFootballPlayer(balanced).x,
   );
+});
+
+test("switches the currently selected player for the requested team", () => {
+  const match = createFootballMatch();
+  const oldAwayPlayer = selectedFootballPlayer(match, "away");
+
+  switchFootballPlayer(match, "away");
+
+  assert.notEqual(selectedFootballPlayer(match, "away").id, oldAwayPlayer.id);
+  assert.equal(match.selectedPlayerId, selectedFootballPlayer(match).id);
 });
 
 test("awards throw-ins, corners, and goal kicks from the last touch", () => {
@@ -493,4 +536,17 @@ test("keeps the goalkeeper role when substituting the goalkeeper", () => {
     match.players.find((player) => player.team === "home" && player.position === "goalkeeper").id,
     substitute.id,
   );
+});
+
+test("allows up to five halftime substitutions for either team", () => {
+  const match = createFootballMatch();
+  match.phase = "halftime";
+  const outgoing = selectedFootballPlayer(match, "away");
+  const substitute = match.substitutes.find((player) => player.team === "away");
+  match.ball.owner = { team: "away", playerId: outgoing.id };
+
+  assert.equal(makeFootballSubstitution(match, outgoing.id, substitute.id), true);
+  assert.equal(match.substitutionsUsed.away, 1);
+  assert.equal(selectedFootballPlayer(match, "away").id, substitute.id);
+  assert.equal(match.ball.owner.playerId, substitute.id);
 });

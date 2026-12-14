@@ -25,6 +25,8 @@ function createTeam(team, formation) {
     number: number === 0 ? 1 : number + 1,
     position: number === 0 ? "goalkeeper" : "outfield",
     facing: team === "home" ? 0 : Math.PI,
+    speed: 0,
+    animPhase: Math.random() * Math.PI * 2,
     yellowCards: 0,
     sentOff: false,
     x,
@@ -41,6 +43,8 @@ function createSubstitutes(team) {
     number: index + 12,
     position: "outfield",
     facing: team === "home" ? 0 : Math.PI,
+    speed: 0,
+    animPhase: Math.random() * Math.PI * 2,
     yellowCards: 0,
     sentOff: false,
     x: 0,
@@ -62,6 +66,7 @@ function kickoff(match, team) {
   forward.x = attackDirection > 0 ? 500 : 550;
   forward.y = 340;
   forward.facing = attackDirection > 0 ? 0 : Math.PI;
+  match.selectedPlayerIds[team] = forward.id;
   match.ball = {
     x: 525,
     y: 340,
@@ -74,7 +79,10 @@ function kickoff(match, team) {
     (player) => player.team === "home" && player.number === 10,
   ) || match.players.find((player) => player.id === match.selectedPlayerId && player.team === "home")
     || closestPlayer(match, "home", false);
-  if (selected) match.selectedPlayerId = selected.id;
+  if (selected) {
+    match.selectedPlayerId = selected.id;
+    match.selectedPlayerIds.home = selected.id;
+  }
   match.kickoffTeam = team;
   match.celebration = 0;
   match.kickoffGrace = 2;
@@ -92,6 +100,7 @@ export function createFootballMatch() {
   );
   const match = {
     players: [...home, ...away],
+    selectedPlayerIds: { home: home[10].id, away: away[10].id },
     substitutes: [...createSubstitutes("home"), ...createSubstitutes("away")],
     substitutionsUsed: { home: 0, away: 0 },
     ball: { x: 525, y: 340, vx: 0, vy: 0, owner: null, pickupCooldown: 0 },
@@ -121,7 +130,8 @@ export function createFootballMatch() {
 }
 
 export function selectedFootballPlayer(match, team = "home") {
-  const selectedId = match.selectedPlayerIds?.[team] || match.selectedPlayerId;
+  const selectedId = match.selectedPlayerIds?.[team]
+    ?? (team === "home" ? match.selectedPlayerId : undefined);
   return match.players.find((player) => player.id === selectedId);
 }
 
@@ -133,13 +143,14 @@ export function makeFootballSubstitution(match, outgoingPlayerId, substituteId) 
     (player) => player.id === substituteId,
   );
   const substitute = match.substitutes[substituteIndex];
+  const team = outgoing?.team;
   if (
     !outgoing
-    || outgoing.team !== "home"
+    || !["home", "away"].includes(team)
     || outgoing.sentOff
     || !substitute
-    || substitute.team !== outgoing.team
-    || match.substitutionsUsed.home >= MAX_SUBSTITUTIONS
+    || substitute.team !== team
+    || match.substitutionsUsed[team] >= MAX_SUBSTITUTIONS
   ) {
     return false;
   }
@@ -154,31 +165,55 @@ export function makeFootballSubstitution(match, outgoingPlayerId, substituteId) 
   };
   match.players[outgoingIndex] = replacement;
   match.substitutes.splice(substituteIndex, 1);
-  match.substitutionsUsed.home += 1;
-  if (match.selectedPlayerId === outgoingPlayerId) {
+  match.substitutionsUsed[team] += 1;
+  const selectedPlayerIds = match.selectedPlayerIds || {
+    home: match.selectedPlayerId,
+    away: undefined,
+  };
+  match.selectedPlayerIds = selectedPlayerIds;
+  if (selectedPlayerIds[team] === outgoingPlayerId) {
+    selectedPlayerIds[team] = replacement.id;
+  }
+  if (team === "home" && match.selectedPlayerId === outgoingPlayerId) {
     match.selectedPlayerId = replacement.id;
+  }
+  if (match.ball.owner?.playerId === outgoingPlayerId) {
+    match.ball.owner.playerId = replacement.id;
   }
   return true;
 }
 
-export function setFootballTactic(match, tactic) {
-  if (match.finished || !FOOTBALL_TACTICS.has(tactic)) return false;
-  match.tactics.home = tactic;
+export function setFootballTactic(match, tactic, team = "home") {
+  if (match.finished || !FOOTBALL_TACTICS.has(tactic) || !["home", "away"].includes(team)) {
+    return false;
+  }
+  match.tactics[team] = tactic;
   return true;
 }
 
-export function switchFootballPlayer(match) {
+export function switchFootballPlayer(match, team = "home") {
+  if (!["home", "away"].includes(team)) return match;
+  const selectedPlayerIds = match.selectedPlayerIds || {
+    home: match.selectedPlayerId,
+    away: undefined,
+  };
+  match.selectedPlayerIds = selectedPlayerIds;
+  const selectedId = selectedPlayerIds[team]
+    ?? (team === "home" ? match.selectedPlayerId : undefined);
   const candidates = match.players.filter(
     (player) => (
-      player.team === "home"
+      player.team === team
       && player.position === "outfield"
       && !player.sentOff
     ),
   );
   const closest = candidates
-    .filter((player) => player.id !== match.selectedPlayerId)
+    .filter((player) => player.id !== selectedId)
     .sort((a, b) => distance(a, match.ball) - distance(b, match.ball))[0];
-  if (closest) match.selectedPlayerId = closest.id;
+  if (closest) {
+    selectedPlayerIds[team] = closest.id;
+    if (team === "home") match.selectedPlayerId = closest.id;
+  }
   return match;
 }
 
@@ -261,6 +296,21 @@ export function stepFootballMatch(match, deltaSeconds, controls = {}) {
   if (match.finished) return match;
 
   const dt = clamp(deltaSeconds, 0, 0.05);
+  const previousPositions = match.players.map(({ x, y }) => ({ x, y }));
+  const finishStep = () => {
+    match.players.forEach((player, index) => {
+      const previous = previousPositions[index];
+      const velocity = dt > 0
+        ? Math.hypot(player.x - previous.x, player.y - previous.y) / dt
+        : 0;
+      player.speed = clamp((velocity / PLAYER_SPEED) * 6, 0, 6);
+      player.animPhase = (
+        (player.animPhase || 0) + dt * (2 + player.speed * 2)
+      ) % (Math.PI * 2);
+    });
+    return match;
+  };
+
   if (match.phase === "halftime") {
     match.halftimeRemaining = Math.max(0, match.halftimeRemaining - dt);
     if (match.halftimeRemaining === 0) {
@@ -280,41 +330,41 @@ export function stepFootballMatch(match, deltaSeconds, controls = {}) {
           : "balanced";
       kickoff(match, "away");
     }
-    return match;
+    return finishStep();
   }
 
   if (match.setPiece) {
     match.restartRemaining = Math.max(0, match.restartRemaining - dt);
     if (match.restartRemaining === 0) takeRestart(match);
-    return match;
+    return finishStep();
   }
 
   if (match.celebration > 0) {
     match.celebration = Math.max(0, match.celebration - dt);
     if (match.celebration === 0 && !match.finished) kickoff(match, match.kickoffTeam);
-    return match;
+    return finishStep();
   }
 
   const nextMinute = match.matchMinute + dt * MATCH_MINUTES_PER_REAL_SECOND;
   if (match.phase === "first-half" && nextMinute >= FOOTBALL_HALF_MINUTES) {
     if (match.pendingAdvantage) {
       resolveAdvantage(match);
-      return match;
+      return finishStep();
     }
     match.matchMinute = FOOTBALL_HALF_MINUTES;
     match.phase = "halftime";
     match.halftimeRemaining = HALFTIME_SECONDS;
-    return match;
+    return finishStep();
   }
   if (match.phase === "second-half" && nextMinute >= FOOTBALL_MATCH_MINUTES) {
     if (match.pendingAdvantage) {
       resolveAdvantage(match);
-      return match;
+      return finishStep();
     }
     match.matchMinute = FOOTBALL_MATCH_MINUTES;
     match.phase = "full-time";
     match.finished = true;
-    return match;
+    return finishStep();
   }
   match.matchMinute = nextMinute;
   match.elapsed += dt;
@@ -325,7 +375,7 @@ export function stepFootballMatch(match, deltaSeconds, controls = {}) {
       && match.ball.owner.team !== match.pendingAdvantage.team
     ) {
       resolveAdvantage(match);
-      return match;
+      return finishStep();
     }
     match.pendingAdvantage.remaining -= dt;
     if (match.pendingAdvantage.remaining <= 0) {
@@ -357,7 +407,7 @@ export function stepFootballMatch(match, deltaSeconds, controls = {}) {
   ) {
     if (isBehindCarrier(match, closestAway, owner)) {
       callFoul(match, closestAway, "home", match.ball.x, match.ball.y);
-      if (!match.pendingAdvantage) return match;
+      if (!match.pendingAdvantage) return finishStep();
     } else {
       match.ball.owner = { team: "away", playerId: closestAway.id };
       match.lastTouchTeam = "away";
@@ -441,7 +491,7 @@ export function stepFootballMatch(match, deltaSeconds, controls = {}) {
     match.ball.vx *= Math.pow(0.985, dt * 60);
     match.ball.vy *= Math.pow(0.985, dt * 60);
     const goalScored = updateBallBounds(match);
-    if (goalScored) return match;
+    if (goalScored) return finishStep();
     if (match.ball.pickupCooldown === 0) {
       const nearest = [...match.players].sort(
         (a, b) => distance(a, match.ball) - distance(b, match.ball),
@@ -455,7 +505,7 @@ export function stepFootballMatch(match, deltaSeconds, controls = {}) {
             match.ball.x,
             match.ball.y,
           );
-          return match;
+          return finishStep();
         }
         match.ball.owner = { team: nearest.team, playerId: nearest.id };
         match.lastTouchTeam = nearest.team;
@@ -465,13 +515,13 @@ export function stepFootballMatch(match, deltaSeconds, controls = {}) {
           && match.pendingAdvantage.team !== nearest.team
         ) {
           resolveAdvantage(match);
-          return match;
+          return finishStep();
         }
       }
     }
   }
 
-  return match;
+  return finishStep();
 }
 
 function updateBallBounds(match) {
@@ -565,7 +615,7 @@ function beginRestart(match, type, team, x, y) {
 function takeRestart(match) {
   const restart = match.setPiece;
   if (!restart) return;
-  const selected = restart.team === "home" ? selectedFootballPlayer(match) : null;
+  const selected = selectedFootballPlayer(match, restart.team);
   const taker = (
     restart.type === "penalty"
     && selected
@@ -579,6 +629,8 @@ function takeRestart(match) {
   }
   taker.x = restart.x;
   taker.y = restart.y;
+  match.selectedPlayerIds[restart.team] = taker.id;
+  if (restart.team === "home") match.selectedPlayerId = taker.id;
   match.ball.owner = { team: restart.team, playerId: taker.id };
   match.ball.x = restart.x;
   match.ball.y = restart.y;
@@ -594,9 +646,11 @@ function callFoul(match, offender, fouledTeam, x, y) {
   match.fouls[offender.team] += 1;
   offender.yellowCards += 1;
   const card = offender.yellowCards >= 2 ? "red" : "yellow";
-  if (card === "red") offender.sentOff = true;
-  if (offender.id === match.selectedPlayerId && offender.sentOff) {
-    switchFootballPlayer(match);
+  if (card === "red") {
+    offender.sentOff = true;
+    if (selectedFootballPlayer(match, offender.team)?.id === offender.id) {
+      switchFootballPlayer(match, offender.team);
+    }
   }
 
   const penalty = isInsidePenaltyArea(match, offender.team, x, y);
