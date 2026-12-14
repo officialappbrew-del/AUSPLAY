@@ -6340,6 +6340,7 @@ function HomeApp() {
   );
   const authRedirectTimer = useRef(null);
   const activeGameRef = useRef(activeGame);
+  const activeGameRequestId = useRef(0);
   const restoredResumeUsername = useRef("");
   const [selectedSquare, setSelectedSquare] = useState(null);
   const [draughtsBoardRotated, setDraughtsBoardRotated] = useState(false);
@@ -6755,7 +6756,7 @@ function HomeApp() {
     } else {
       setHostApplication(null);
       setHostApplicationLoading(false);
-      setActiveGame(null);
+      clearActiveGame();
     }
     return () => {
       stopped = true;
@@ -7065,11 +7066,17 @@ function HomeApp() {
     saveReadInvitationKeys(nextKeys);
   }
 
+  function clearActiveGame() {
+    activeGameRequestId.current += 1;
+    activeGameRef.current = null;
+    setActiveGame(null);
+  }
+
   function applyRoomGameUpdate(game) {
     const current = activeGameRef.current;
+    if (!current || current.room_id !== game.room_id) return current;
     if (
-      current?.room_id === game.room_id
-      && Number.isFinite(current.version)
+      Number.isFinite(current.version)
       && current.version > game.version
     ) {
       return current;
@@ -7080,19 +7087,25 @@ function HomeApp() {
   }
 
   async function openGame(room) {
+    const requestId = ++activeGameRequestId.current;
     setNotice("");
     const cachedGame = readCachedRoomGame(session.username, room.id);
-    if (cachedGame) setActiveGame(cachedGame);
+    if (cachedGame) {
+      activeGameRef.current = cachedGame;
+      setActiveGame(cachedGame);
+    }
     setGameActionPending(true);
     try {
       const game = await api.getPracticeGame(session.token, room.id);
+      if (requestId !== activeGameRequestId.current) return;
       saveResumeContext(session.username, { kind: "room", roomId: room.id });
+      activeGameRef.current = game;
       setActiveGame(game);
       setSelectedSquare(null);
     } catch (err) {
-      setNotice(err.message);
+      if (requestId === activeGameRequestId.current) setNotice(err.message);
     } finally {
-      setGameActionPending(false);
+      if (requestId === activeGameRequestId.current) setGameActionPending(false);
     }
   }
 
@@ -7102,7 +7115,7 @@ function HomeApp() {
     try {
       const result = await api.leavePracticeRoom(session.token, roomId);
       clearResumeContext(session?.username);
-      setActiveGame(null);
+      clearActiveGame();
       setWaitingRoomId(null);
       setConfirmLeaveRoom(null);
       const leaveMessage = result.status === "forfeited"
@@ -7713,7 +7726,7 @@ function HomeApp() {
 
   function exitActiveGameView() {
     clearResumeContext(session?.username);
-    setActiveGame(null);
+    clearActiveGame();
     setSelectedSquare(null);
   }
 
@@ -7858,7 +7871,7 @@ function HomeApp() {
 
   function takeBreak() {
     clearResumeContext(session?.username);
-    setActiveGame(null);
+    clearActiveGame();
     setSelectedSquare(null);
     setNextReminderSeconds(activeSeconds + 10 * 60);
     setNotice("Game view closed for your break; you can return to the room whenever you’re ready.");
@@ -7883,7 +7896,7 @@ function HomeApp() {
     setProfileOpen(false);
     setNotice("");
     clearResumeContext(session?.username);
-    setActiveGame(null);
+    clearActiveGame();
     setSoloGameOpen(false);
   }
 
@@ -9252,7 +9265,7 @@ function HomeApp() {
               onConfirm={() => {
                 setConfirmQuitGame(false);
                 clearResumeContext(session?.username);
-                setActiveGame(null);
+                clearActiveGame();
                 setSelectedSquare(null);
                 window.scrollTo({ top: 0, behavior: "smooth" });
               }}
