@@ -1,0 +1,338 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  createFootballMatch,
+  FOOTBALL_FIELD,
+  FOOTBALL_HALF_MINUTES,
+  FOOTBALL_MATCH_MINUTES,
+  makeFootballSubstitution,
+  performFootballAction,
+  selectedFootballPlayer,
+  stepFootballMatch,
+  switchFootballPlayer,
+} from "./footballGame.js";
+
+test("starts a full 11-a-side match with the human team in possession", () => {
+  const match = createFootballMatch();
+
+  assert.equal(match.players.length, 22);
+  assert.equal(match.players.filter((player) => player.team === "home").length, 11);
+  assert.equal(match.players.filter((player) => player.team === "away").length, 11);
+  assert.equal(match.ball.owner.team, "home");
+});
+
+test("moves the selected player and keeps the ball with its carrier", () => {
+  const match = createFootballMatch();
+  const player = selectedFootballPlayer(match);
+  const startX = player.x;
+
+  stepFootballMatch(match, 0.05, { x: 1, y: 0 });
+
+  assert.ok(player.x > startX);
+  assert.equal(match.ball.owner.playerId, player.id);
+  assert.equal(match.ball.x, player.x + 18);
+});
+
+test("passes release possession and move the ball toward a teammate", () => {
+  const match = createFootballMatch();
+
+  performFootballAction(match, "pass");
+
+  assert.equal(match.ball.owner, null);
+  assert.ok(match.ball.vx > 0);
+});
+
+test("switches the controlled player and allows a nearby tackle", () => {
+  const match = createFootballMatch();
+  const originalPlayer = match.selectedPlayerId;
+  switchFootballPlayer(match);
+  assert.notEqual(match.selectedPlayerId, originalPlayer);
+
+  const selected = selectedFootballPlayer(match);
+  const opponent = match.players.find(
+    (player) => player.team === "away" && player.number !== 1,
+  );
+  match.ball.x = selected.x;
+  match.ball.y = selected.y;
+  match.ball.owner = { team: "away", playerId: opponent.id };
+
+  performFootballAction(match, "tackle");
+
+  assert.deepEqual(match.ball.owner, { team: "home", playerId: selected.id });
+});
+
+test("the computer can press and win possession from a nearby carrier", () => {
+  const match = createFootballMatch();
+  const opponent = match.players.find(
+    (player) => player.team === "away" && player.number !== 1,
+  );
+  opponent.x = match.ball.x + 4;
+  opponent.y = match.ball.y;
+  for (const player of match.players.filter(
+    (candidate) => candidate.team === "away" && candidate.id !== opponent.id,
+  )) {
+    player.x = 600;
+  }
+  match.kickoffGrace = 0;
+
+  stepFootballMatch(match, 0.016);
+
+  assert.deepEqual(match.ball.owner, { team: "away", playerId: opponent.id });
+});
+
+test("the computer passes to a teammate when pressured away from goal", () => {
+  const match = createFootballMatch();
+  const carrier = match.players.find(
+    (player) => player.team === "away" && player.number === 10,
+  );
+  const teammate = match.players.find(
+    (player) => player.team === "away" && player.number === 11,
+  );
+  carrier.x = 700;
+  carrier.y = 340;
+  carrier.aiHold = 2.2;
+  teammate.x = 500;
+  teammate.y = 340;
+  for (const player of match.players.filter((candidate) => candidate.team === "home")) {
+    player.x = 400;
+  }
+  match.ball = {
+    x: carrier.x - 18,
+    y: carrier.y,
+    vx: 0,
+    vy: 0,
+    owner: { team: "away", playerId: carrier.id },
+    pickupCooldown: 0,
+  };
+
+  stepFootballMatch(match, 0.05);
+
+  assert.equal(match.ball.owner, null);
+  assert.equal(match.lastTouchTeam, "away");
+  assert.ok(match.ball.vx < 0);
+});
+
+test("awards a goal when a shot crosses the goal line inside the goal mouth", () => {
+  const match = createFootballMatch();
+  match.players.find((player) => player.team === "away" && player.number === 1).y = 250;
+  match.ball.owner = null;
+  match.ball.x = 1015;
+  match.ball.y = 340;
+  match.ball.vx = 760;
+  match.ball.vy = 0;
+  match.ball.pickupCooldown = 1;
+
+  stepFootballMatch(match, 0.05);
+
+  assert.equal(match.score.home, 1);
+  assert.equal(match.score.away, 0);
+  assert.equal(match.celebration, 1.8);
+});
+
+test("the goalkeeper saves a shot aimed directly at their position", () => {
+  const match = createFootballMatch();
+  const goalkeeper = match.players.find(
+    (player) => player.team === "away" && player.number === 1,
+  );
+  match.ball.owner = null;
+  match.ball.x = 1015;
+  match.ball.y = goalkeeper.y;
+  match.ball.vx = 760;
+  match.ball.vy = 0;
+  match.ball.pickupCooldown = 1;
+
+  stepFootballMatch(match, 0.05);
+
+  assert.equal(match.score.home, 0);
+  assert.ok(match.ball.vx < 0);
+});
+
+test("plays two timed halves, changes ends, and finishes at full time", () => {
+  const match = createFootballMatch();
+  const goalkeeper = match.players.find(
+    (player) => player.team === "home" && player.number === 1,
+  );
+  const firstHalfGoalkeeperBaseX = goalkeeper.baseX;
+  match.score.home = 3;
+
+  while (match.phase === "first-half") stepFootballMatch(match, 0.05);
+
+  assert.equal(match.matchMinute, FOOTBALL_HALF_MINUTES);
+  assert.equal(match.phase, "halftime");
+  assert.equal(match.finished, false);
+
+  while (match.phase === "halftime") stepFootballMatch(match, 0.05);
+
+  assert.equal(match.phase, "second-half");
+  assert.equal(match.homeAttackDirection, -1);
+  assert.equal(goalkeeper.baseX, FOOTBALL_FIELD.width - firstHalfGoalkeeperBaseX);
+  assert.equal(match.kickoffTeam, "away");
+  assert.equal(match.ball.owner.team, "away");
+
+  while (!match.finished) stepFootballMatch(match, 0.05);
+
+  assert.equal(match.phase, "full-time");
+  assert.equal(match.matchMinute, FOOTBALL_MATCH_MINUTES);
+  assert.equal(match.finished, true);
+  const finalScore = { ...match.score };
+  stepFootballMatch(match, 0.05);
+  assert.deepEqual(match.score, finalScore);
+});
+
+test("awards a goal to the correct team after the sides change ends", () => {
+  const match = createFootballMatch();
+  match.homeAttackDirection = -1;
+  match.players.find((player) => player.team === "away" && player.number === 1).y = 250;
+  match.ball.owner = null;
+  match.ball.x = 35;
+  match.ball.y = 340;
+  match.ball.vx = -760;
+  match.ball.vy = 0;
+  match.ball.pickupCooldown = 1;
+
+  stepFootballMatch(match, 0.05);
+
+  assert.equal(match.score.home, 1);
+  assert.equal(match.score.away, 0);
+  assert.equal(match.kickoffTeam, "away");
+});
+
+test("through passes target the home team's current attacking direction", () => {
+  const match = createFootballMatch();
+  match.homeAttackDirection = -1;
+  selectedFootballPlayer(match).x = 600;
+
+  performFootballAction(match, "through");
+
+  assert.ok(match.ball.vx < 0);
+});
+
+test("awards throw-ins, corners, and goal kicks from the last touch", () => {
+  const throwIn = createFootballMatch();
+  throwIn.ball = { x: 500, y: 15, vx: 0, vy: -200, owner: null, pickupCooldown: 1 };
+  throwIn.lastTouchTeam = "home";
+  stepFootballMatch(throwIn, 0.05);
+  assert.deepEqual(
+    { type: throwIn.setPiece.type, team: throwIn.setPiece.team },
+    { type: "throw-in", team: "away" },
+  );
+  while (throwIn.setPiece) stepFootballMatch(throwIn, 0.05);
+  assert.equal(throwIn.ball.owner.team, "away");
+
+  const corner = createFootballMatch();
+  corner.ball = { x: 1048, y: 200, vx: 200, vy: 0, owner: null, pickupCooldown: 1 };
+  corner.lastTouchTeam = "away";
+  stepFootballMatch(corner, 0.05);
+  assert.deepEqual(
+    { type: corner.setPiece.type, team: corner.setPiece.team },
+    { type: "corner", team: "home" },
+  );
+
+  const goalKick = createFootballMatch();
+  goalKick.ball = { x: 1048, y: 200, vx: 200, vy: 0, owner: null, pickupCooldown: 1 };
+  goalKick.lastTouchTeam = "home";
+  stepFootballMatch(goalKick, 0.05);
+  assert.deepEqual(
+    { type: goalKick.setPiece.type, team: goalKick.setPiece.team },
+    { type: "goal-kick", team: "away" },
+  );
+});
+
+test("stops play for an offside receiver and restarts for the defending team", () => {
+  const match = createFootballMatch();
+  const passer = selectedFootballPlayer(match);
+  const receiver = match.players.find(
+    (player) => player.team === "home" && player.number === 11,
+  );
+  for (const player of match.players.filter((candidate) => candidate.team === "away")) {
+    player.x = player.position === "goalkeeper" ? 1008 : 600;
+    player.y = 340;
+  }
+  for (const player of match.players.filter(
+    (candidate) => candidate.team === "home" && candidate.id !== passer.id,
+  )) {
+    player.x = 100;
+    player.y = 340;
+  }
+  passer.x = 350;
+  passer.y = 340;
+  receiver.x = 800;
+  receiver.y = 340;
+  match.ball.owner = { team: "home", playerId: passer.id };
+
+  performFootballAction(match, "through");
+  assert.equal(match.pendingOffsidePlayerId, receiver.id);
+
+  match.ball = { x: receiver.x, y: receiver.y, vx: 0, vy: 0, owner: null, pickupCooldown: 0 };
+  stepFootballMatch(match, 0.016);
+
+  assert.equal(match.setPiece.type, "offside");
+  assert.equal(match.setPiece.team, "away");
+});
+
+test("calls a free kick for a foul tackle from behind", () => {
+  const match = createFootballMatch();
+  const tackler = selectedFootballPlayer(match);
+  const carrier = match.players.find(
+    (player) => player.team === "away" && player.number === 10,
+  );
+  tackler.x = 525;
+  tackler.y = 340;
+  carrier.x = 510;
+  carrier.y = 340;
+  match.ball = {
+    x: carrier.x,
+    y: carrier.y,
+    vx: 0,
+    vy: 0,
+    owner: { team: "away", playerId: carrier.id },
+    pickupCooldown: 0,
+  };
+
+  performFootballAction(match, "tackle");
+
+  assert.deepEqual(
+    { type: match.setPiece.type, team: match.setPiece.team },
+    { type: "free-kick", team: "away" },
+  );
+});
+
+test("limits halftime substitutions to five and preserves the replaced position", () => {
+  const match = createFootballMatch();
+  const outgoing = selectedFootballPlayer(match);
+  const firstSubstitute = match.substitutes.find((player) => player.team === "home");
+
+  assert.equal(makeFootballSubstitution(match, outgoing.id, firstSubstitute.id), false);
+  match.phase = "halftime";
+  assert.equal(makeFootballSubstitution(match, outgoing.id, firstSubstitute.id), true);
+  assert.equal(selectedFootballPlayer(match).id, firstSubstitute.id);
+  assert.equal(match.players.length, 22);
+  assert.equal(match.players.filter((player) => player.team === "home").length, 11);
+  assert.equal(match.substitutionsUsed.home, 1);
+
+  for (let index = 1; index < 5; index += 1) {
+    const nextOutgoing = match.players.find(
+      (player) => player.team === "home" && player.position === "outfield",
+    );
+    const nextSubstitute = match.substitutes.find((player) => player.team === "home");
+    assert.equal(makeFootballSubstitution(match, nextOutgoing.id, nextSubstitute.id), true);
+  }
+  const finalOutgoing = match.players.find((player) => player.team === "home");
+  assert.equal(makeFootballSubstitution(match, finalOutgoing.id, "home-no-substitute"), false);
+  assert.equal(match.substitutionsUsed.home, 5);
+});
+
+test("keeps the goalkeeper role when substituting the goalkeeper", () => {
+  const match = createFootballMatch();
+  match.phase = "halftime";
+  const goalkeeper = match.players.find(
+    (player) => player.team === "home" && player.position === "goalkeeper",
+  );
+  const substitute = match.substitutes.find((player) => player.team === "home");
+
+  assert.equal(makeFootballSubstitution(match, goalkeeper.id, substitute.id), true);
+  assert.equal(
+    match.players.find((player) => player.team === "home" && player.position === "goalkeeper").id,
+    substitute.id,
+  );
+});

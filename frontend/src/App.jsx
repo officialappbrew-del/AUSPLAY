@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import * as api from "./api";
 import ErrorBoundary from "./ErrorBoundary";
+import FootballGame from "./FootballMatchView.jsx";
 import GolfGame from "./GolfGame";
 import PoloGame from "./PoloGame";
-import PenaltyShootoutGame from "./PenaltyShootoutGame";
 import { SnookerScorecard, SnookerTable } from "./SnookerGame";
 import { verifyLudoProof } from "./fairness";
 import {
@@ -69,6 +69,7 @@ function getOrCreateAnalyticsId(storageName, key) {
 const GAME_ARTWORK = {
   chess: "/game-art/chess.svg",
   draughts: "/game-art/draughts.svg",
+  "penalty-shootout": "/game-art/football.svg",
   golf: "/game-art/golf.svg",
   ludo: "/game-art/ludo.svg",
   polo: "/game-art/polo.svg",
@@ -6057,10 +6058,10 @@ const INITIAL_GAMES = [
   {
     id: "penalty-shootout",
     name: "Football",
-    players: "1",
+    players: "11 v 11",
     playable: true,
     soloOnly: true,
-    description: "Aim with a DualSense controller or keyboard in this local practice prototype.",
+    description: "Play a full 11-a-side match against the computer with your PS4 controller.",
   },
   {
     id: "ps5",
@@ -6079,7 +6080,7 @@ const GAME_DESCRIPTIONS = {
   golf: "Aim, choose your club and master a physics-driven nine-hole course.",
   ludo: "Race your tokens home with fair server-rolled dice.",
   polo: "Ride, swing your mallet, and score in a real-time Polo match.",
-  "penalty-shootout": "Take five penalty kicks using a DualSense controller or keyboard.",
+  "penalty-shootout": "Play an 11-a-side match against the computer.",
   snooker: "Aim, control power and pot balls in a best-of-three match.",
   whot: "Match suits, play action cards, and empty your hand.",
 };
@@ -7998,7 +7999,13 @@ function HomeApp() {
             <article
               className={`card game-card${g.playable ? " selectable" : ""}${selectedGameFilter === g.id ? " selected" : ""}`}
               key={g.id}
-              aria-label={`${g.name}${g.soloOnly ? ", solo controller prototype" : g.playable ? `, ${g.players} players` : ", coming soon"}`}
+              aria-label={`${g.name}${g.id === "penalty-shootout"
+                ? ", 11-a-side football against the computer"
+                : g.soloOnly
+                  ? ", solo practice"
+                  : g.playable
+                    ? `, ${g.players} players`
+                    : ", coming soon"}`}
             >
               <div className="game-card-art" aria-hidden="true">
                 {GAME_ARTWORK[g.id] ? (
@@ -8008,12 +8015,24 @@ function HomeApp() {
                 )}
               </div>
               <span className={`game-availability ${g.playable ? "ready" : ""}`}>
-                {g.soloOnly ? "Controller prototype" : g.playable ? "Playable now" : "Coming soon"}
+                {g.id === "penalty-shootout"
+                  ? "11-a-side · vs computer"
+                  : g.soloOnly
+                    ? "Solo practice"
+                    : g.playable
+                      ? "Playable now"
+                      : "Coming soon"}
               </span>
               <div className="game-card-copy">
                 <h3>{g.name}</h3>
                 <span className="game-player-count">
-                  {g.soloOnly ? "Solo practice" : g.playable ? `${g.players} players` : "Not playable yet"}
+                  {g.id === "penalty-shootout"
+                    ? "11 players per team"
+                    : g.soloOnly
+                      ? "Solo practice"
+                      : g.playable
+                        ? `${g.players} players`
+                        : "Not playable yet"}
                 </span>
                 <p>{g.description || GAME_DESCRIPTIONS[g.id] || "Explore this practice game."}</p>
               </div>
@@ -8024,7 +8043,13 @@ function HomeApp() {
                 ) : undefined}
                 disabled={!g.playable}
               >
-                {g.soloOnly ? "Play solo" : g.playable ? "Play" : "Coming soon"}
+                {g.id === "penalty-shootout"
+                  ? "Play Football"
+                  : g.soloOnly
+                    ? "Play solo"
+                    : g.playable
+                      ? "Play"
+                      : "Coming soon"}
               </ActionButton>
             </article>
           ))}
@@ -8132,7 +8157,7 @@ function HomeApp() {
           onExit={quitSoloGame}
         >
           {soloGameId === "penalty-shootout" ? (
-            <PenaltyShootoutGame
+            <FootballGame
               playerName={
                 soloGameGuest
                   ? "Guest"

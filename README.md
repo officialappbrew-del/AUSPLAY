@@ -28,12 +28,16 @@ best-of-three frame scorecard; players enter their frame points in turn, and the
 two frame wins takes the match. Polo and Snooker scorecard results are self-reported for friendly
 practice.
 
-The Football Penalty Shootout is a local, solo controller prototype. In a supported desktop
-browser, connect a DualSense pad by USB or Bluetooth; use the left stick to aim and Cross/A
-to shoot. On phones or tablets, tap a target in the on-screen 3-by-3 aim grid, then tap Shoot.
-Arrow keys or WASD aim, Space shoots, and R restarts after five kicks. Controller availability
-depends on the browser and operating system. This prototype is not a PS5 game, does not support
-multiplayer, and does not use wagers or payouts.
+Football is an early local 11-a-side match against the computer. It now has two 45-minute halves
+on an accelerated six-minute match clock, a halftime ends switch, goals, goalkeeper saves, and a
+full-time result. The match includes throw-ins, corner and goal kicks, free kicks for offside or
+fouls from behind, five halftime substitutions, and basic computer passing and support runs.
+Control one player, pass, shoot, tackle, and switch players. In a supported
+desktop browser, connect a PS4/PlayStation pad by a data-capable USB cable or Bluetooth: left
+stick moves, Cross passes, Circle shoots, Square tackles, Triangle switches player, the right
+stick aims shots, and L1 plays a through pass. Keyboard controls are also available. Football is
+still an early local prototype: advantage, cards, penalties, throw-in animation, advanced tactics,
+and online play are not implemented. It has no wagers or payouts.
 
 For production deployment, follow [DEPLOYMENT.md](./DEPLOYMENT.md).
 

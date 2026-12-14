@@ -548,6 +548,19 @@ textarea { width:100%; min-height:96px; resize:vertical; border-radius:8px; bord
 .penalty-last-result.goal { color:#8ee3a5; }
 .penalty-last-result.saved { color:#ff9e95; }
 .penalty-scorecard .penalty-prototype-note { margin:18px 0 0; padding-top:12px; border-top:1px solid var(--border); font-size:12px; }
+.football-game-section { max-width:1420px !important; }
+.football-status-row { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px 18px; margin:-12px 0 14px; color:var(--muted); font-size:14px; }
+.football-match-clock { color:var(--accent); font-variant-numeric:tabular-nums; font-weight:800; }
+.football-pitch { display:block; width:100%; aspect-ratio:1050 / 680; border:1px solid #6c9075; border-radius:12px; background:#24663d; touch-action:none; }
+.football-match-controls { display:grid; gap:6px; margin-top:14px; padding:14px 16px; border:1px solid var(--border); border-radius:10px; background:var(--surface); }
+.football-match-controls strong { color:var(--text); }
+.football-match-controls span { color:var(--muted); font-size:13px; line-height:1.5; }
+.football-match-result { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:18px; margin:14px 0; padding:18px; border:1px solid #f5c84b88; border-radius:12px; background:#f5c84b12; }
+.football-match-result strong { color:var(--accent); font-size:clamp(22px,4vw,36px); }
+.football-half-time { margin:14px 0; }
+.football-substitution-controls { display:flex; flex-wrap:wrap; align-items:end; gap:10px; }
+.football-substitution-controls label { display:grid; gap:4px; color:var(--muted); font-size:12px; text-align:left; }
+.football-substitution-controls select { min-width:90px; padding:8px; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:var(--text); }
 .golf-course-card { min-width:0; padding:16px; }
 .golf-course-heading { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:12px; }
 .golf-course-heading h3 { margin:0; }

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400">
+  <defs>
+    <linearGradient id="pitch" x2="0" y2="1">
+      <stop stop-color="#327b4a"/>
+      <stop offset="1" stop-color="#1c5736"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="400" rx="28" fill="url(#pitch)"/>
+  <g fill="none" stroke="#e8f4e8" stroke-opacity=".78" stroke-width="4">
+    <rect x="22" y="22" width="596" height="356" rx="8"/>
+    <path d="M320 22v356"/>
+    <circle cx="320" cy="200" r="52"/>
+    <path d="M22 116h88v168H22m508-168h88v168h-88"/>
+    <path d="M22 156H4v88h18m596-88h18v88h-18"/>
+  </g>
+  <g fill="#f5c84b" stroke="#6b4c15" stroke-width="4">
+    <circle cx="202" cy="105" r="17"/><circle cx="162" cy="200" r="17"/>
+    <circle cx="202" cy="295" r="17"/><circle cx="283" cy="145" r="17"/>
+    <circle cx="283" cy="255" r="17"/><circle cx="378" cy="105" r="17"/>
+    <circle cx="378" cy="200" r="17"/><circle cx="378" cy="295" r="17"/>
+    <circle cx="470" cy="155" r="17"/><circle cx="470" cy="245" r="17"/>
+  </g>
+  <g fill="#f1f5f8" stroke="#516777" stroke-width="4">
+    <circle cx="438" cy="92" r="17"/><circle cx="478" cy="200" r="17"/>
+    <circle cx="438" cy="308" r="17"/><circle cx="357" cy="145" r="17"/>
+    <circle cx="357" cy="255" r="17"/><circle cx="262" cy="105" r="17"/>
+    <circle cx="262" cy="200" r="17"/><circle cx="262" cy="295" r="17"/>
+    <circle cx="170" cy="155" r="17"/><circle cx="170" cy="245" r="17"/>
+  </g>
+  <circle cx="320" cy="200" r="9" fill="#fff" stroke="#16252e" stroke-width="3"/>
+</svg>

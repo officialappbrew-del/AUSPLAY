@@ -91,7 +91,7 @@ export default function PenaltyShootoutGame({ playerName = "You", onClose }) {
 
     function onConnected(event) {
       setConnectedController(event.gamepad);
-      setNotice("Controller connected. Left stick to aim; ✕ / A to shoot.");
+      setNotice("Controller connected. Left stick to aim; Cross (✕) to shoot.");
     }
 
     function onDisconnected(event) {
@@ -334,7 +334,7 @@ export default function PenaltyShootoutGame({ playerName = "You", onClose }) {
           <div className="penalty-controls">
             <div className="penalty-control-copy">
               <strong>{flight ? "Shot in flight…" : notice || "Aim for an open corner and take your shot."}</strong>
-              <span>Controller: left stick to aim · ✕ / A to shoot</span>
+              <span>PS4 / PlayStation controller: left stick to aim · Cross (✕) to shoot</span>
               <span>Keyboard: arrows or WASD to aim · Space to shoot · R to restart</span>
               <span>Touch: tap a target above, then tap Shoot</span>
             </div>
