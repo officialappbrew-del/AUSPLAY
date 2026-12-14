@@ -39,11 +39,11 @@ desktop browser, connect a PS4/PlayStation pad by a data-capable USB cable or Bl
 stick moves, Cross passes, Circle shoots, Square tackles, Triangle switches player, the right
 stick aims shots, and L1 plays a through pass. Keyboard controls are also available.
 Online Football rooms are free 1v1 matches where each player controls a full 11-player side.
-The server validates team ownership and input ranges,
-calculates movement and match state, and records the result; browser-submitted player positions
-and scores are never trusted. The online version currently supports movement, switching players,
-passing, shooting, tackling, goals, halves, and full time, but does not yet include all local rules
-such as offside, fouls/cards, substitutions, or tactics. Online Football has no wagers or payouts.
+The server validates team ownership and input ranges, calculates movement and match state, and
+records the result; browser-submitted player positions and scores are never trusted. Online matches
+include offside, throw-ins, corner and goal kicks, free kicks, penalties, advantage, yellow and red
+cards, up to five halftime substitutions per team, and balanced/attacking/defensive tactics, as well
+as goals, halves, and full time. Online Football has no wagers or payouts.
 
 For production deployment, follow [DEPLOYMENT.md](./DEPLOYMENT.md).
 

@@ -197,7 +197,7 @@ export default function FootballGame({
   const matchRef = useRef(onlineMatch || createFootballMatch());
   const onlineInputRef = useRef(onOnlineInput);
   const onlineSendPendingRef = useRef(false);
-  const pendingActionRef = useRef(null);
+  const pendingActionRef = useRef([]);
   const lastOnlineSendRef = useRef(0);
   const keysRef = useRef(new Set());
   const previousButtonsRef = useRef([]);
@@ -211,9 +211,11 @@ export default function FootballGame({
   const [matchMinute, setMatchMinute] = useState(0);
   const [phase, setPhase] = useState(matchRef.current.phase);
   const [tactic, setTactic] = useState(matchRef.current.tactics.home);
-  const [outgoingPlayerId, setOutgoingPlayerId] = useState(matchRef.current.selectedPlayerId);
+  const [outgoingPlayerId, setOutgoingPlayerId] = useState(
+    selectedFootballPlayer(matchRef.current, onlineTeam)?.id || "",
+  );
   const [substituteId, setSubstituteId] = useState(
-    matchRef.current.substitutes.find((player) => player.team === "home")?.id || "",
+    matchRef.current.substitutes.find((player) => player.team === onlineTeam)?.id || "",
   );
   const [selectedPlayerNumber, setSelectedPlayerNumber] = useState(10);
   const [shotAim, setShotAim] = useState(0);
@@ -229,6 +231,22 @@ export default function FootballGame({
     setFinished(onlineMatch.status === "finished");
     setMatchMinute(Math.floor(onlineMatch.matchMinute));
     setPhase(onlineMatch.phase);
+    setTactic(onlineMatch.tactics?.[onlineTeam] || "balanced");
+    const activePlayers = onlineMatch.players.filter(
+      (player) => player.team === onlineTeam && !player.sentOff,
+    );
+    const teamSubstitutes = onlineMatch.substitutes.filter(
+      (player) => player.team === onlineTeam,
+    );
+    const selectedPlayerId = selectedFootballPlayer(onlineMatch, onlineTeam)?.id
+      || activePlayers[0]?.id
+      || "";
+    setOutgoingPlayerId((current) => (
+      activePlayers.some((player) => player.id === current) ? current : selectedPlayerId
+    ));
+    setSubstituteId((current) => (
+      teamSubstitutes.some((player) => player.id === current) ? current : teamSubstitutes[0]?.id || ""
+    ));
     const hasTeamPossession = onlineMatch.ball.owner?.team === onlineTeam;
     hasPossessionRef.current = hasTeamPossession;
     setHasPossession(hasTeamPossession);
@@ -239,7 +257,7 @@ export default function FootballGame({
 
   function act(action) {
     if (online) {
-      pendingActionRef.current = action;
+      pendingActionRef.current.push({ action });
       return;
     }
     performFootballAction(matchRef.current, action, { y: shotAimRef.current });
@@ -268,7 +286,14 @@ export default function FootballGame({
   }
 
   function substitutePlayer() {
-    if (online) return;
+    if (online) {
+      pendingActionRef.current.push({
+        action: "substitute",
+        outgoing_player_id: outgoingPlayerId,
+        substitute_id: substituteId,
+      });
+      return;
+    }
     if (!makeFootballSubstitution(matchRef.current, outgoingPlayerId, substituteId)) {
       setNotice("Substitutions are available at half-time, up to five per match.");
       return;
@@ -281,8 +306,12 @@ export default function FootballGame({
   }
 
   function changeTactic(event) {
-    if (online) return;
     const nextTactic = event.target.value;
+    if (online) {
+      setTactic(nextTactic);
+      pendingActionRef.current.push({ action: "tactic", tactic: nextTactic });
+      return;
+    }
     if (!setFootballTactic(matchRef.current, nextTactic)) return;
     setTactic(nextTactic);
   }
@@ -402,11 +431,10 @@ export default function FootballGame({
         ) {
           lastOnlineSendRef.current = time;
           onlineSendPendingRef.current = true;
-          const action = pendingActionRef.current;
-          pendingActionRef.current = null;
+          const command = pendingActionRef.current.shift() || {};
           Promise.resolve(onlineInputRef.current({
             ...input,
-            action,
+            ...command,
             aim_y: shotAimRef.current,
           }))
             .catch((error) => setNotice(`Online input failed: ${error.message}`))
@@ -465,7 +493,9 @@ export default function FootballGame({
       if (setPieceKey !== previousSetPiece) {
         previousSetPiece = setPieceKey;
         if (currentSetPiece) {
-          const teamName = currentSetPiece.team === "home" ? "Your team" : "Computer";
+          const teamName = online
+            ? currentSetPiece.team === onlineTeam ? "Your team" : opponentName
+            : currentSetPiece.team === "home" ? "Your team" : "Computer";
           const restartNames = {
             "throw-in": "throw-in",
             corner: "corner kick",
@@ -484,7 +514,9 @@ export default function FootballGame({
       if (eventSequence !== previousEventSequence) {
         previousEventSequence = eventSequence;
         if (currentEvent?.type === "foul" || currentEvent?.type === "advantage") {
-          const fouledTeam = currentEvent.fouledTeam === "home" ? "Your team" : "Computer";
+          const fouledTeam = online
+            ? currentEvent.fouledTeam === onlineTeam ? "Your team" : opponentName
+            : currentEvent.fouledTeam === "home" ? "Your team" : "Computer";
           const restartName = currentEvent.restartType === "penalty" ? "penalty" : "free kick";
           const cardNotice = currentEvent.card === "red"
             ? `Second yellow and red card for #${currentEvent.offenderNumber}.`
@@ -493,11 +525,19 @@ export default function FootballGame({
             ? `Advantage to ${fouledTeam}. ${cardNotice}`
             : `${cardNotice} ${fouledTeam} awarded a ${restartName}.`);
         } else if (currentEvent?.type === "advantage-ended") {
-          const fouledTeam = currentEvent.fouledTeam === "home" ? "Your team" : "Computer";
+          const fouledTeam = online
+            ? currentEvent.fouledTeam === onlineTeam ? "Your team" : opponentName
+            : currentEvent.fouledTeam === "home" ? "Your team" : "Computer";
           const restartName = currentEvent.restartType === "penalty" ? "penalty" : "free kick";
           setNotice(`Advantage over. ${fouledTeam} awarded a ${restartName}.`);
         } else if (currentEvent?.type === "advantage-played") {
           setNotice("Advantage played.");
+        } else if (currentEvent?.type === "tactic") {
+          const teamName = currentEvent.team === onlineTeam ? "Your" : `${opponentName}'s`;
+          setNotice(`${teamName} tactics changed to ${currentEvent.tactic}.`);
+        } else if (currentEvent?.type === "substitution") {
+          const teamName = currentEvent.team === onlineTeam ? "Your team" : opponentName;
+          setNotice(`${teamName} substituted #${currentEvent.outgoingNumber} for #${currentEvent.substituteNumber}.`);
         }
       }
       const hasTeamPossession = matchRef.current.ball.owner?.team === (
@@ -542,6 +582,14 @@ export default function FootballGame({
       : `Full time · ${opponentName} wins.`;
   const homeName = online && onlineTeam === "away" ? opponentName : playerName;
   const awayName = online && onlineTeam === "away" ? playerName : opponentName;
+  const controlledTeam = online ? onlineTeam : "home";
+  const controlledSubstitutions = matchRef.current.substitutionsUsed[controlledTeam] || 0;
+  const controlledSubstitutes = matchRef.current.substitutes
+    .filter((player) => player.team === controlledTeam);
+  const controlledPlayers = matchRef.current.players
+    .filter((player) => player.team === controlledTeam);
+  const displayHomeTeam = online ? onlineTeam : "home";
+  const displayAwayTeam = displayHomeTeam === "home" ? "away" : "home";
 
   return (
     <section
@@ -571,18 +619,21 @@ export default function FootballGame({
         <span>
           {phase === "first-half" ? "First half" : phase === "second-half" ? "Second half" : phase === "halftime" ? "Half-time" : "Full time"}
         </span>
-        {!online && (
-          <label className="football-tactic-control">
-            Tactics
-            <select value={tactic} onChange={changeTactic} aria-label="Team tactics">
-              <option value="balanced">Balanced</option>
-              <option value="attacking">Attacking</option>
-              <option value="defensive">Defensive</option>
-            </select>
-          </label>
-        )}
-        <span>Fouls: {matchRef.current.fouls.home}–{matchRef.current.fouls.away}</span>
-        <span>Yellow cards: {homeYellows}–{awayYellows}</span>
+        <label className="football-tactic-control">
+          Tactics
+          <select
+            value={tactic}
+            onChange={changeTactic}
+            aria-label="Team tactics"
+            disabled={finished}
+          >
+            <option value="balanced">Balanced</option>
+            <option value="attacking">Attacking</option>
+            <option value="defensive">Defensive</option>
+          </select>
+        </label>
+        <span>Fouls: {matchRef.current.fouls[displayHomeTeam]}–{matchRef.current.fouls[displayAwayTeam]}</span>
+        <span>Yellow cards: {displayHomeTeam === "home" ? homeYellows : awayYellows}–{displayAwayTeam === "home" ? homeYellows : awayYellows}</span>
         <span>Shot aim: {shotAim < -0.2 ? "high" : shotAim > 0.2 ? "low" : "center"}</span>
       </div>
       <canvas
@@ -594,15 +645,16 @@ export default function FootballGame({
       {phase === "halftime" && (
         <div className="football-match-result football-half-time" role="status">
           <strong>Half-time · The teams are changing ends.</strong>
-          {!online && <div className="football-substitution-controls">
+          <div className="football-substitution-controls">
             <label>
               Replace
               <select
                 value={outgoingPlayerId}
                 onChange={(event) => setOutgoingPlayerId(event.target.value)}
+                disabled={controlledSubstitutions >= 5}
               >
-                {matchRef.current.players
-                  .filter((player) => player.team === "home")
+                {controlledPlayers
+                  .filter((player) => !player.sentOff)
                   .map((player) => (
                     <option key={player.id} value={player.id}>#{player.number}</option>
                   ))}
@@ -613,23 +665,28 @@ export default function FootballGame({
               <select
                 value={substituteId}
                 onChange={(event) => setSubstituteId(event.target.value)}
+                disabled={!controlledSubstitutes.length || controlledSubstitutions >= 5}
               >
-                {matchRef.current.substitutes
-                  .filter((player) => player.team === "home")
-                  .map((player) => (
-                    <option key={player.id} value={player.id}>#{player.number}</option>
-                  ))}
+                {controlledSubstitutes.map((player) => (
+                  <option key={player.id} value={player.id}>#{player.number}</option>
+                ))}
               </select>
             </label>
             <button
               className="btn-secondary"
               type="button"
-              disabled={!substituteId || matchRef.current.substitutionsUsed.home >= 5}
+              disabled={
+                !outgoingPlayerId
+                || !substituteId
+                || !controlledSubstitutes.length
+                || controlledSubstitutions >= 5
+                || finished
+              }
               onClick={substitutePlayer}
             >
-              Substitute ({5 - matchRef.current.substitutionsUsed.home} left)
+              Substitute ({5 - controlledSubstitutions} left)
             </button>
-          </div>}
+          </div>
         </div>
       )}
       {finished && (

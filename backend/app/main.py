@@ -239,8 +239,13 @@ class PracticeGameRestartRequest(BaseModel):
 class FootballInput(BaseModel):
     x: float = Field(default=0, ge=-1, le=1)
     y: float = Field(default=0, ge=-1, le=1)
-    action: Literal["pass", "through", "shoot", "tackle", "switch"] | None = None
+    action: Literal[
+        "pass", "through", "shoot", "tackle", "switch", "tactic", "substitute",
+    ] | None = None
     aim_y: float = Field(default=0, ge=-1, le=1)
+    tactic: Literal["balanced", "attacking", "defensive"] | None = None
+    outgoing_player_id: str | None = Field(default=None, max_length=32)
+    substitute_id: str | None = Field(default=None, max_length=32)
 
 
 class VirtualBetSubmission(BaseModel):
@@ -5235,6 +5240,9 @@ async def submit_football_input(
                     "action": body.action,
                     "x": body.x,
                     "y": body.y,
+                    "tactic": body.tactic,
+                    "outgoing_player_id": body.outgoing_player_id,
+                    "substitute_id": body.substitute_id,
                 },
                 state=next_state,
             )

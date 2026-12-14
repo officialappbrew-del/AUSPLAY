@@ -10,6 +10,9 @@ FIELD_WIDTH = 1050
 FIELD_HEIGHT = 680
 MATCH_MINUTES = 90
 PLAYER_SPEED = 190
+MAX_SUBSTITUTIONS = 5
+HALFTIME_SECONDS = 12
+SET_PIECE_DELAY_SECONDS = 1.25
 FORMATION = [
     [42, 340],
     [190, 105], [155, 260], [155, 420], [190, 575],
@@ -17,6 +20,8 @@ FORMATION = [
     [585, 245], [585, 435],
 ]
 PLAYER_ACTIONS = {"pass", "through", "shoot", "tackle", "switch"}
+MANAGEMENT_ACTIONS = {"tactic", "substitute"}
+TACTICS = {"balanced", "attacking", "defensive"}
 
 
 def _now_iso(now: datetime | None = None) -> str:
@@ -26,8 +31,28 @@ def _now_iso(now: datetime | None = None) -> str:
     return timestamp.isoformat()
 
 
+def _make_substitutes(team: str) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": f"{team}-sub-{index + 1}",
+            "team": team,
+            "number": index + 12,
+            "position": "outfield",
+            "facing": 0 if team == "home" else 3.141592653589793,
+            "yellowCards": 0,
+            "sentOff": False,
+            "x": 0,
+            "y": 0,
+            "baseX": 0,
+            "baseY": 0,
+        }
+        for index in range(MAX_SUBSTITUTIONS)
+    ]
+
+
 def initial_state(home_user_id: int, away_user_id: int) -> dict[str, Any]:
     players = []
+    substitutes = []
     for team in ("home", "away"):
         for index, (x, y) in enumerate(FORMATION):
             if team == "away":
@@ -47,9 +72,10 @@ def initial_state(home_user_id: int, away_user_id: int) -> dict[str, Any]:
                     "baseY": y,
                 }
             )
+        substitutes.extend(_make_substitutes(team))
     match = {
         "players": players,
-        "substitutes": [],
+        "substitutes": substitutes,
         "substitutionsUsed": {"home": 0, "away": 0},
         "ball": {
             "x": 525,
@@ -72,6 +98,7 @@ def initial_state(home_user_id: int, away_user_id: int) -> dict[str, Any]:
         "homeAttackDirection": 1,
         "setPiece": None,
         "restartRemaining": 0,
+        "kickoffGrace": 0,
         "lastTouchTeam": "home",
         "pendingOffsidePlayerId": None,
         "pendingAdvantage": None,
@@ -94,6 +121,27 @@ def initial_state(home_user_id: int, away_user_id: int) -> dict[str, Any]:
     return match
 
 
+def _upgrade_state(state: dict[str, Any]) -> None:
+    state.setdefault("kickoffGrace", 0)
+    state.setdefault("restartRemaining", 0)
+    state.setdefault("substitutionsUsed", {"home": 0, "away": 0})
+    state.setdefault(
+        "selectedPlayerIds",
+        {
+            "home": state.get("selectedPlayerId", "home-9"),
+            "away": "away-9",
+        },
+    )
+    state.setdefault("selectedPlayerId", state["selectedPlayerIds"]["home"])
+    state.setdefault("substitutes", [])
+    if (
+        not state["substitutes"]
+        and state["substitutionsUsed"]["home"] == 0
+        and state["substitutionsUsed"]["away"] == 0
+    ):
+        state["substitutes"] = _make_substitutes("home") + _make_substitutes("away")
+
+
 def apply_input(
     current: dict[str, Any],
     team: str,
@@ -103,6 +151,7 @@ def apply_input(
     if team not in ("home", "away"):
         raise ValueError("Invalid team")
     state = deepcopy(current)
+    _upgrade_state(state)
     updated_at = datetime.fromisoformat(state["last_updated_at"])
     timestamp = now or datetime.now(timezone.utc)
     if timestamp.tzinfo is None:
@@ -116,9 +165,26 @@ def apply_input(
     }
     action = controls.get("action")
     if action is not None:
-        if action not in PLAYER_ACTIONS:
+        if action not in PLAYER_ACTIONS | MANAGEMENT_ACTIONS:
             raise ValueError("Unsupported football action")
-        if _act(state, team, action, _clamp(float(controls.get("aim_y", 0)), -1, 1)):
+        previous_sequence = state["eventSequence"]
+        if action in MANAGEMENT_ACTIONS:
+            accepted = _manage(
+                state,
+                team,
+                action,
+                controls.get("tactic"),
+                controls.get("outgoing_player_id"),
+                controls.get("substitute_id"),
+            )
+        else:
+            accepted = _act(
+                state,
+                team,
+                action,
+                _clamp(float(controls.get("aim_y", 0)), -1, 1),
+            )
+        if accepted and state["eventSequence"] == previous_sequence:
             _record_event(state, {"type": action, "team": team})
 
     delta = _clamp((timestamp - updated_at).total_seconds(), 0, 0.1)
@@ -135,39 +201,43 @@ def apply_input(
 
 
 def _act(state: dict[str, Any], team: str, action: str, aim_y: float) -> bool:
-    if state["status"] != "active" or state["phase"] == "halftime":
+    if (
+        state["status"] != "active"
+        or state["phase"] == "halftime"
+        or state["setPiece"] is not None
+        or state["celebration"] > 0
+    ):
         return False
     player = _selected(state, team)
     if player is None or player["sentOff"]:
         return False
+    if state["penaltyPending"] and state["penaltyPending"] != team and action != "switch":
+        return False
+    if state["penaltyPending"] == team and action not in {"shoot", "switch"}:
+        return False
     ball = state["ball"]
     if action == "switch":
-        candidates = [
-            item for item in state["players"]
-            if item["team"] == team
-            and item["id"] != player["id"]
-            and item["position"] == "outfield"
-            and not item["sentOff"]
-        ]
-        if candidates:
-            player = min(candidates, key=lambda item: _distance(item, ball))
-            state["selectedPlayerIds"][team] = player["id"]
-            return True
-        return False
+        return _switch_player(state, team)
     owner = ball["owner"]
     if action == "tackle":
         if owner and owner["team"] != team:
             carrier = _player_by_id(state, owner["playerId"])
-            if carrier and _distance(player, carrier) < 34:
+            if carrier and _distance(player, ball) < 48:
+                if _distance(player, carrier) < 28 and _is_behind_carrier(state, player, carrier):
+                    _call_foul(state, player, owner["team"], ball["x"], ball["y"])
+                    return True
                 ball["owner"] = {"team": team, "playerId": player["id"]}
                 ball["vx"] = ball["vy"] = 0
                 state["lastTouchTeam"] = team
                 state["pendingOffsidePlayerId"] = None
+                state["pendingAdvantage"] = None
                 return True
-        elif owner is None and _distance(player, ball) < 34:
+        elif owner is None and _distance(player, ball) < 48:
             ball["owner"] = {"team": team, "playerId": player["id"]}
             ball["vx"] = ball["vy"] = 0
             state["lastTouchTeam"] = team
+            state["pendingOffsidePlayerId"] = None
+            state["pendingAdvantage"] = None
             return True
         return False
     if not owner or owner["playerId"] != player["id"]:
@@ -180,9 +250,89 @@ def _act(state: dict[str, Any], team: str, action: str, aim_y: float) -> bool:
             "y": FIELD_HEIGHT / 2 + aim_y * 65,
         }
     speed = 760 if action == "shoot" else 490 if action == "through" else 400
+    state["pendingOffsidePlayerId"] = (
+        target.get("id")
+        if action != "shoot" and target.get("id")
+        and _is_offside_position(state, player, target, team)
+        else None
+    )
     _release_ball(state, player, target, speed, team)
     if action == "shoot":
         state["penaltyPending"] = None
+    return True
+
+
+def _manage(
+    state: dict[str, Any],
+    team: str,
+    action: str,
+    tactic: Any,
+    outgoing_player_id: Any,
+    substitute_id: Any,
+) -> bool:
+    if state["status"] != "active":
+        return False
+    if action == "tactic":
+        if tactic not in TACTICS:
+            raise ValueError("Unsupported football tactic")
+        state["tactics"][team] = tactic
+        _record_event(state, {"type": "tactic", "team": team, "tactic": tactic})
+        return True
+    if state["phase"] != "halftime":
+        raise ValueError("Substitutions are only available at half-time")
+    outgoing_index = next(
+        (
+            index for index, player in enumerate(state["players"])
+            if player["id"] == outgoing_player_id and player["team"] == team
+        ),
+        None,
+    )
+    outgoing = state["players"][outgoing_index] if outgoing_index is not None else None
+    substitute_index = next(
+        (
+            index for index, player in enumerate(state["substitutes"])
+            if player["id"] == substitute_id and player["team"] == team
+        ),
+        None,
+    )
+    if (
+        outgoing is None
+        or outgoing["sentOff"]
+        or substitute_index is None
+        or state["substitutionsUsed"][team] >= MAX_SUBSTITUTIONS
+    ):
+        if state["substitutionsUsed"][team] >= MAX_SUBSTITUTIONS:
+            raise ValueError("No substitutions remain for this team")
+        raise ValueError("Invalid football substitution")
+    substitute = state["substitutes"][substitute_index]
+    replacement = {
+        **substitute,
+        "position": outgoing["position"],
+        "x": outgoing["x"],
+        "y": outgoing["y"],
+        "baseX": outgoing["baseX"],
+        "baseY": outgoing["baseY"],
+    }
+    state["players"][outgoing_index] = replacement
+    state["substitutes"].pop(substitute_index)
+    state["substitutionsUsed"][team] += 1
+    if state["selectedPlayerIds"][team] == outgoing_player_id:
+        state["selectedPlayerIds"][team] = replacement["id"]
+        if team == "home":
+            state["selectedPlayerId"] = replacement["id"]
+    if (state["ball"]["owner"] or {}).get("playerId") == outgoing_player_id:
+        state["ball"]["owner"] = {"team": team, "playerId": replacement["id"]}
+    _record_event(
+        state,
+        {
+            "type": "substitution",
+            "team": team,
+            "outgoingPlayerId": outgoing_player_id,
+            "outgoingNumber": outgoing["number"],
+            "substituteId": substitute_id,
+            "substituteNumber": replacement["number"],
+        },
+    )
     return True
 
 
@@ -202,6 +352,11 @@ def _step(state: dict[str, Any], delta: float) -> None:
             state["homeAttackDirection"] *= -1
             state["phase"] = "second-half"
             _kickoff(state, "away")
+        return
+    if state["setPiece"] is not None:
+        state["restartRemaining"] = max(0, state["restartRemaining"] - delta)
+        if state["restartRemaining"] == 0:
+            _take_restart(state)
         return
     if state["celebration"] > 0:
         state["celebration"] = max(0, state["celebration"] - delta)
@@ -232,8 +387,19 @@ def _step(state: dict[str, Any], delta: float) -> None:
         return
     state["matchMinute"] = next_minute
     state["elapsed"] += delta
+    state["kickoffGrace"] = max(0, state["kickoffGrace"] - delta)
 
     owner = _player_by_id(state, (state["ball"]["owner"] or {}).get("playerId"))
+    advantage = state["pendingAdvantage"]
+    if advantage:
+        if owner and owner["team"] != advantage["team"]:
+            _resolve_advantage(state)
+            return
+        advantage["remaining"] -= delta
+        if advantage["remaining"] <= 0:
+            state["pendingAdvantage"] = None
+            _record_event(state, {"type": "advantage-played", "team": advantage["team"]})
+
     for team in ("home", "away"):
         selected = _selected(state, team)
         if selected and not selected["sentOff"]:
@@ -255,22 +421,49 @@ def _step(state: dict[str, Any], delta: float) -> None:
         team: _closest_player(state, team, include_goalkeeper=False)
         for team in ("home", "away")
     }
+    if owner and state["kickoffGrace"] == 0 and not state["pendingAdvantage"]:
+        for team in ("home", "away"):
+            if team == owner["team"]:
+                continue
+            challenger = closest[team]
+            if _distance(challenger, ball) >= 32:
+                continue
+            if _is_behind_carrier(state, challenger, owner):
+                _call_foul(state, challenger, owner["team"], ball["x"], ball["y"])
+                if not state["pendingAdvantage"]:
+                    return
+                continue
+            ball["owner"] = {"team": team, "playerId": challenger["id"]}
+            ball["vx"] = ball["vy"] = 0
+            state["lastTouchTeam"] = team
+            state["pendingOffsidePlayerId"] = None
+            owner = challenger
+            if state["pendingAdvantage"] and state["pendingAdvantage"]["team"] != team:
+                _resolve_advantage(state)
+                return
+            break
+
     for player in state["players"]:
         if player["sentOff"] or player["position"] == "goalkeeper":
             continue
-        if player["id"] in state["selectedPlayerIds"].values() or player is owner:
+        if player["id"] in state["selectedPlayerIds"].values() or player["id"] == (owner or {}).get("id"):
             continue
         if owner and player["team"] == owner["team"]:
             direction = _attack_direction(state, player["team"])
+            tactic = state["tactics"][player["team"]]
+            support_distance = 100 if tactic == "attacking" else 25 if tactic == "defensive" else 55
             _move(
                 player,
                 {
-                    "x": player["baseX"] + direction * 55,
+                    "x": player["baseX"] + direction * support_distance,
                     "y": player["baseY"] + _clamp(ball["y"] - player["baseY"], -90, 90) * 0.3,
                 },
                 75 * delta,
             )
-        elif (owner or delta > 0) and player["id"] == closest[player["team"]]["id"]:
+        elif (
+            player["id"] == closest[player["team"]]["id"]
+            and (owner or state["kickoffGrace"] == 0)
+        ):
             _move(player, ball, PLAYER_SPEED * 0.78 * delta)
         else:
             direction = _attack_direction(state, player["team"])
@@ -284,22 +477,6 @@ def _step(state: dict[str, Any], delta: float) -> None:
             {"x": keeper["baseX"], "y": _clamp(ball["y"], 250, FIELD_HEIGHT - 250)},
             170 * delta,
         )
-
-    ball = state["ball"]
-    owner = _player_by_id(state, (ball["owner"] or {}).get("playerId"))
-    for team in ("home", "away"):
-        if team == (owner or {}).get("team"):
-            continue
-        challenger = closest[team]
-        if (
-            owner
-            and _distance(challenger, ball) < 32
-            and not _is_behind_carrier(state, challenger, owner)
-        ):
-            ball["owner"] = {"team": team, "playerId": challenger["id"]}
-            state["lastTouchTeam"] = team
-            owner = challenger
-            break
 
     if ball["owner"]:
         carrier = _player_by_id(state, ball["owner"]["playerId"])
@@ -316,14 +493,27 @@ def _step(state: dict[str, Any], delta: float) -> None:
         if _resolve_bounds(state):
             return
         if ball["pickupCooldown"] == 0:
-            nearest = min(
-                (player for player in state["players"] if player["position"] != "goalkeeper" and not player["sentOff"]),
-                key=lambda player: _distance(player, ball),
-            )
+            candidates = [
+                player for player in state["players"]
+                if player["position"] != "goalkeeper" and not player["sentOff"]
+            ]
+            nearest = min(candidates, key=lambda player: _distance(player, ball))
             if _distance(nearest, ball) < 24:
+                if state["pendingOffsidePlayerId"] == nearest["id"]:
+                    _begin_restart(
+                        state,
+                        "offside",
+                        "away" if nearest["team"] == "home" else "home",
+                        ball["x"],
+                        ball["y"],
+                    )
+                    return
                 ball["owner"] = {"team": nearest["team"], "playerId": nearest["id"]}
                 state["lastTouchTeam"] = nearest["team"]
                 state["pendingOffsidePlayerId"] = None
+                if state["pendingAdvantage"] and state["pendingAdvantage"]["team"] != nearest["team"]:
+                    _resolve_advantage(state)
+                    return
 
 
 def _resolve_bounds(state: dict[str, Any]) -> bool:
@@ -335,11 +525,12 @@ def _resolve_bounds(state: dict[str, Any]) -> bool:
             player for player in state["players"]
             if player["team"] == defending and player["position"] == "goalkeeper"
         )
-        if hypot(keeper["x"] - ball["x"], keeper["y"] - ball["y"]) < 48:
+        if abs(keeper["y"] - ball["y"]) < 48:
             ball["x"] = FIELD_WIDTH - 30 if side == "right" else 30
             ball["vx"] = -230 if side == "right" else 230
             ball["vy"] = 0
             ball["pickupCooldown"] = 0.35
+            state["lastTouchTeam"] = defending
             return True
         scoring = "away" if defending == "home" else "home"
         state["score"][scoring] += 1
@@ -347,13 +538,40 @@ def _resolve_bounds(state: dict[str, Any]) -> bool:
         state["celebration"] = 1.8
         ball["owner"] = None
         ball["vx"] = ball["vy"] = 0
+        state["pendingAdvantage"] = None
+        state["penaltyPending"] = None
         _record_event(state, {"type": "goal", "team": scoring})
         return True
-    if ball["x"] < 14 or ball["x"] > FIELD_WIDTH - 14 or ball["y"] < 14 or ball["y"] > FIELD_HEIGHT - 14:
-        team = "away" if state["lastTouchTeam"] == "home" else "home"
-        player = _closest_player(state, team, include_goalkeeper=False)
-        ball.update({"x": player["x"], "y": player["y"], "vx": 0, "vy": 0, "owner": {"team": team, "playerId": player["id"]}})
-        state["lastTouchTeam"] = team
+    if ball["x"] < 14 or ball["x"] > FIELD_WIDTH - 14:
+        side = "left" if ball["x"] < 14 else "right"
+        defending = _defending_team(state, side)
+        attacking = "away" if defending == "home" else "home"
+        last_touch = state["lastTouchTeam"] or attacking
+        if last_touch == attacking:
+            _begin_restart(
+                state,
+                "goal-kick",
+                defending,
+                62 if side == "left" else FIELD_WIDTH - 62,
+                FIELD_HEIGHT / 2,
+            )
+        else:
+            _begin_restart(
+                state,
+                "corner",
+                attacking,
+                16 if side == "left" else FIELD_WIDTH - 16,
+                16 if ball["y"] < FIELD_HEIGHT / 2 else FIELD_HEIGHT - 16,
+            )
+        return True
+    if ball["y"] < 14 or ball["y"] > FIELD_HEIGHT - 14:
+        _begin_restart(
+            state,
+            "throw-in",
+            "away" if state["lastTouchTeam"] == "home" else "home",
+            _clamp(ball["x"], 22, FIELD_WIDTH - 22),
+            16 if ball["y"] < 14 else FIELD_HEIGHT - 16,
+        )
         return True
     return False
 
@@ -366,6 +584,10 @@ def _kickoff(state: dict[str, Any], team: str) -> None:
     )
     forward["x"] = 500 if direction > 0 else 550
     forward["y"] = 340
+    forward["facing"] = 0 if direction > 0 else 3.141592653589793
+    state["selectedPlayerIds"][team] = forward["id"]
+    if team == "home":
+        state["selectedPlayerId"] = forward["id"]
     state["ball"] = {
         "x": 525,
         "y": 340,
@@ -378,6 +600,11 @@ def _kickoff(state: dict[str, Any], team: str) -> None:
     state["lastTouchTeam"] = team
     state["celebration"] = 0
     state["setPiece"] = None
+    state["restartRemaining"] = 0
+    state["kickoffGrace"] = 2
+    state["pendingOffsidePlayerId"] = None
+    state["pendingAdvantage"] = None
+    state["penaltyPending"] = None
 
 
 def _release_ball(
@@ -401,6 +628,145 @@ def _release_ball(
         }
     )
     state["lastTouchTeam"] = team
+
+
+def _begin_restart(
+    state: dict[str, Any],
+    restart_type: str,
+    team: str,
+    x: float,
+    y: float,
+) -> None:
+    state["setPiece"] = {"type": restart_type, "team": team, "x": x, "y": y}
+    state["restartRemaining"] = SET_PIECE_DELAY_SECONDS
+    state["ball"] = {
+        "x": x,
+        "y": y,
+        "vx": 0,
+        "vy": 0,
+        "owner": None,
+        "pickupCooldown": 0,
+    }
+    state["pendingOffsidePlayerId"] = None
+    state["pendingAdvantage"] = None
+    state["penaltyPending"] = None
+    _record_event(state, {"type": "restart", "team": team, "restartType": restart_type})
+
+
+def _take_restart(state: dict[str, Any]) -> None:
+    restart = state["setPiece"]
+    if not restart:
+        return
+    team = restart["team"]
+    selected = _selected(state, team)
+    if (
+        restart["type"] == "penalty"
+        and selected
+        and not selected["sentOff"]
+        and selected["position"] != "goalkeeper"
+    ):
+        taker = selected
+    else:
+        taker = _closest_player(state, team, include_goalkeeper=False)
+    taker["x"] = restart["x"]
+    taker["y"] = restart["y"]
+    state["selectedPlayerIds"][team] = taker["id"]
+    if team == "home":
+        state["selectedPlayerId"] = taker["id"]
+    state["ball"].update(
+        {
+            "x": restart["x"],
+            "y": restart["y"],
+            "vx": 0,
+            "vy": 0,
+            "owner": {"team": team, "playerId": taker["id"]},
+        }
+    )
+    state["lastTouchTeam"] = team
+    state["kickoffGrace"] = 0.6
+    state["penaltyPending"] = team if restart["type"] == "penalty" else None
+    state["setPiece"] = None
+    state["restartRemaining"] = 0
+
+
+def _call_foul(
+    state: dict[str, Any],
+    offender: dict[str, Any],
+    fouled_team: str,
+    x: float,
+    y: float,
+) -> None:
+    state["fouls"][offender["team"]] += 1
+    offender["yellowCards"] += 1
+    card = "red" if offender["yellowCards"] >= 2 else "yellow"
+    if card == "red":
+        offender["sentOff"] = True
+        if state["selectedPlayerIds"][offender["team"]] == offender["id"]:
+            _switch_player(state, offender["team"])
+
+    penalty = _is_inside_penalty_area(state, offender["team"], x, y)
+    restart_type = "penalty" if penalty else "free-kick"
+    restart_x, restart_y = (
+        _penalty_spot(state, offender["team"]) if penalty else (x, y)
+    )
+    event = {
+        "fouledTeam": fouled_team,
+        "offenderId": offender["id"],
+        "offenderNumber": offender["number"],
+        "card": card,
+        "restartType": restart_type,
+    }
+    if (
+        not penalty
+        and (state["ball"]["owner"] or {}).get("team") == fouled_team
+        and _is_promising_attack(state, fouled_team, x)
+    ):
+        state["pendingAdvantage"] = {
+            **event,
+            "team": fouled_team,
+            "x": restart_x,
+            "y": restart_y,
+            "remaining": 1.8,
+        }
+        _record_event(state, {**event, "type": "advantage"})
+        return
+
+    _begin_restart(state, restart_type, fouled_team, restart_x, restart_y)
+    _record_event(state, {**event, "type": "foul"})
+
+
+def _is_inside_penalty_area(
+    state: dict[str, Any], defending_team: str, x: float, y: float
+) -> bool:
+    if y < 205 or y > 475:
+        return False
+    goal_on_left = _attack_direction(state, defending_team) > 0
+    return x <= 160 if goal_on_left else x >= FIELD_WIDTH - 160
+
+
+def _penalty_spot(state: dict[str, Any], defending_team: str) -> tuple[float, float]:
+    goal_on_left = _attack_direction(state, defending_team) > 0
+    return (125 if goal_on_left else FIELD_WIDTH - 125, FIELD_HEIGHT / 2)
+
+
+def _is_promising_attack(state: dict[str, Any], team: str, x: float) -> bool:
+    goal_x = FIELD_WIDTH if _attack_direction(state, team) > 0 else 0
+    return abs(goal_x - x) <= 350
+
+
+def _resolve_advantage(state: dict[str, Any]) -> None:
+    advantage = state["pendingAdvantage"]
+    if not advantage:
+        return
+    state["pendingAdvantage"] = None
+    _begin_restart(
+        state,
+        advantage["restartType"],
+        advantage["team"],
+        advantage["x"],
+        advantage["y"],
+    )
+    _record_event(state, {**advantage, "type": "advantage-ended"})
 
 
 def _pass_target(
@@ -430,6 +796,48 @@ def _attack_direction(state: dict[str, Any], team: str) -> int:
 
 def _is_behind_carrier(state: dict[str, Any], tackler: dict[str, Any], carrier: dict[str, Any]) -> bool:
     return _attack_direction(state, carrier["team"]) * (tackler["x"] - carrier["x"]) < -5
+
+
+def _is_offside_position(
+    state: dict[str, Any],
+    passer: dict[str, Any],
+    receiver: dict[str, Any],
+    team: str,
+) -> bool:
+    direction = _attack_direction(state, team)
+    if direction * (receiver["x"] - FIELD_WIDTH / 2) <= 0:
+        return False
+    if direction * (receiver["x"] - passer["x"]) <= 0:
+        return False
+    defenders = sorted(
+        (player for player in state["players"] if player["team"] != team),
+        key=lambda player: direction * player["x"],
+        reverse=True,
+    )
+    second_last_defender = defenders[1] if len(defenders) > 1 else None
+    return bool(
+        second_last_defender
+        and not receiver["sentOff"]
+        and direction * (receiver["x"] - second_last_defender["x"]) > 0
+    )
+
+
+def _switch_player(state: dict[str, Any], team: str) -> bool:
+    current = state["selectedPlayerIds"][team]
+    candidates = [
+        player for player in state["players"]
+        if player["team"] == team
+        and player["id"] != current
+        and player["position"] == "outfield"
+        and not player["sentOff"]
+    ]
+    if not candidates:
+        return False
+    player = min(candidates, key=lambda item: _distance(item, state["ball"]))
+    state["selectedPlayerIds"][team] = player["id"]
+    if team == "home":
+        state["selectedPlayerId"] = player["id"]
+    return True
 
 
 def _selected(state: dict[str, Any], team: str) -> dict[str, Any] | None:
