@@ -241,6 +241,11 @@ export const submitPoloScore = (token, roomId, goals) =>
     method: "POST",
     body: JSON.stringify({ goals }),
   }, token);
+export const submitFootballInput = (token, roomId, input) =>
+  request(`/rooms/${roomId}/football/input`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  }, token);
 export const submitSnookerFrameScore = (token, roomId, breakPoints) =>
   request(`/rooms/${roomId}/snooker/scores`, {
     method: "POST",

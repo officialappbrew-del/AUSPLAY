@@ -41,6 +41,7 @@ from . import (
     chess_game,
     draughts,
     fair_dice,
+    football_online,
     golf,
     ludo,
     models,
@@ -235,6 +236,13 @@ class PracticeGameRestartRequest(BaseModel):
     game_id: str | None = None
 
 
+class FootballInput(BaseModel):
+    x: float = Field(default=0, ge=-1, le=1)
+    y: float = Field(default=0, ge=-1, le=1)
+    action: Literal["pass", "through", "shoot", "tackle", "switch"] | None = None
+    aim_y: float = Field(default=0, ge=-1, le=1)
+
+
 class VirtualBetSubmission(BaseModel):
     outcome_key: str = Field(min_length=1, max_length=16)
     stake_kobo: int = Field(ge=0, le=50_000_000)
@@ -390,8 +398,11 @@ GAME_PLAYER_LIMITS = {
     "golf": (2, 4),
     "polo": (2, 2),
     "snooker": (2, 2),
+    "football": (2, 2),
 }
-PLAYABLE_GAME_IDS = {"draughts", "ludo", "whot", "chess", "golf", "polo", "snooker"}
+PLAYABLE_GAME_IDS = {
+    "draughts", "ludo", "whot", "chess", "golf", "polo", "snooker", "football",
+}
 HISTORICAL_GAME_MODELS = {
     "draughts": models.DraughtsGame,
     "ludo": models.LudoGame,
@@ -400,6 +411,7 @@ HISTORICAL_GAME_MODELS = {
     "golf": models.GolfGame,
     "polo": models.PoloGame,
     "snooker": models.SnookerGame,
+    "football": models.FootballGame,
 }
 PRACTICE_GAME_EVENT_MODELS = {
     "draughts": models.PracticeGameEvent,
@@ -409,6 +421,7 @@ PRACTICE_GAME_EVENT_MODELS = {
     "golf": models.GolfGameEvent,
     "polo": models.PoloGameEvent,
     "snooker": models.SnookerGameEvent,
+    "football": models.FootballGameEvent,
 }
 RULEBOOK_DEFAULTS = {
     "chess": {
@@ -1263,6 +1276,7 @@ def submit_game_dispute(
         "snooker": models.SnookerGame,
         "ludo": models.LudoGame,
         "whot": models.WhotGame,
+        "football": models.FootballGame,
     }
     game_model = game_models.get(room.game_id)
     if game_model is None:
@@ -1750,6 +1764,13 @@ def games():
         {"id": "golf", "name": "Golf", "players": "2-4", "playable": True},
         {"id": "chess", "name": "Chess", "players": "2", "playable": True},
         {"id": "polo", "name": "Polo", "players": "2", "playable": True},
+        {
+            "id": "football",
+            "name": "Football 1v1",
+            "players": "2",
+            "playable": True,
+            "description": "Control a full 11-player team in a free online match.",
+        },
         {
             "id": "ps5",
             "name": "DualSense Controller",
@@ -2646,6 +2667,19 @@ def _start_room_game(
             snooker.initial_match_state(player_ids),
             {"game_id": "snooker", "players": player_ids},
         )
+    elif room.game_id == "football":
+        _start_or_restart_room_game(
+            db,
+            room,
+            models.FootballGame,
+            models.FootballGameEvent,
+            football_online.initial_state(player_ids[0], player_ids[1]),
+            {"game_id": "football", "teams": player_ids},
+            {
+                "home_player_id": player_ids[0],
+                "away_player_id": player_ids[1],
+            },
+        )
     elif room.game_id == "ludo":
         state = ludo.initial_state(player_ids)
         server_seed = fair_dice.new_server_seed()
@@ -2949,6 +2983,8 @@ def create_practice_room(
         )
     if 0 < body.stake_kobo < 100:
         raise HTTPException(422, "A room stake must be at least NGN 1.00 per player")
+    if body.game_id == "football" and body.stake_kobo:
+        raise HTTPException(422, "Online football rooms are free practice matches")
     if body.stake_kobo and body.max_players < 2:
         raise HTTPException(422, "A wagered room must have at least two players")
     if body.stake_kobo and _wallet_balance(db, user.id) < body.stake_kobo:
@@ -3066,6 +3102,8 @@ async def update_practice_room_stake(
         raise HTTPException(409, "The room stake cannot be changed after the game starts")
     if 0 < body.stake_kobo < 100:
         raise HTTPException(422, "A room stake must be at least NGN 1.00 per player")
+    if room.game_id == "football" and body.stake_kobo:
+        raise HTTPException(422, "Online football rooms are free practice matches")
     if body.stake_kobo and _wallet_balance(db, user.id) < body.stake_kobo:
         raise HTTPException(422, "Your available NGN balance is too low to cover this room stake")
 
@@ -3136,7 +3174,10 @@ def _replace_room_game_player(
     if old_user_id not in _game_state_player_ids(game.state):
         raise HTTPException(409, "The departed player is no longer in this match")
     game.state = _replace_player_identity(game.state, old_user_id, new_user_id)
-    for field in ("red_player_id", "black_player_id", "white_player_id"):
+    for field in (
+        "red_player_id", "black_player_id", "white_player_id",
+        "home_player_id", "away_player_id",
+    ):
         if getattr(game, field, None) == old_user_id:
             setattr(game, field, new_user_id)
     game.version += 1
@@ -3516,6 +3557,22 @@ def _remove_departing_multiplayer_player(
             next_state = golf.remove_player(next_state, user_id)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
+    elif game_id == "football":
+        if user_id not in (next_state["home_player_id"], next_state["away_player_id"]):
+            raise HTTPException(409, "The departing player is not in this match")
+        winner_id = (
+            next_state["away_player_id"]
+            if user_id == next_state["home_player_id"]
+            else next_state["home_player_id"]
+        )
+        next_state["status"] = "finished"
+        next_state["finished"] = True
+        next_state["phase"] = "full-time"
+        next_state["winner_user_ids"] = [winner_id]
+        next_state["controls"] = {
+            "home": {"x": 0.0, "y": 0.0},
+            "away": {"x": 0.0, "y": 0.0},
+        }
     else:
         raise HTTPException(409, "This game does not support a multiplayer departure")
     return next_state
@@ -3859,6 +3916,7 @@ def _completed_historical_records(db: Session) -> list[dict]:
         .limit(1000)
         .subquery(f"{game_id}_history")
         for game_id, game_model in HISTORICAL_GAME_MODELS.items()
+        if game_id != "football"
     ]
     historical_games = db.execute(
         union_all(*(select(history) for history in game_history))
@@ -5091,12 +5149,105 @@ def get_practice_game(
         if not game:
             raise HTTPException(409, "The game starts when both players have joined")
         return _snooker_game_response(game, user, db)
+    if room.game_id == "football":
+        game = db.scalar(
+            select(models.FootballGame).where(models.FootballGame.room_id == room_id)
+        )
+        if not game:
+            raise HTTPException(409, "The game starts when both players have joined")
+        return _football_game_response(game, user, db)
     game = db.scalar(
         select(models.DraughtsGame).where(models.DraughtsGame.room_id == room_id)
     )
     if not game:
         raise HTTPException(409, "The game starts when a second player joins")
     return _game_response(game, user, db)
+
+
+@app.post("/rooms/{room_id}/football/input")
+async def submit_football_input(
+    room_id: int,
+    body: FootballInput,
+    user: models.User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    room = db.get(models.PracticeRoom, room_id)
+    if room is None:
+        raise HTTPException(404, "Practice room not found")
+    if room.game_id != "football":
+        raise HTTPException(409, "This practice room is not a Football game")
+    _require_game_player(db, room_id, user.id)
+    game = db.scalar(
+        select(models.FootballGame)
+        .where(models.FootballGame.room_id == room_id)
+        .with_for_update()
+    )
+    if game is None:
+        raise HTTPException(409, "The game starts when both players have joined")
+    if game.status != "active":
+        raise HTTPException(409, "This Football match has finished")
+    if user.id == game.home_player_id:
+        team = "home"
+    elif user.id == game.away_player_id:
+        team = "away"
+    else:
+        raise HTTPException(403, "You are not assigned to a team in this match")
+
+    previous_state = game.state
+    try:
+        next_state = football_online.apply_input(
+            previous_state,
+            team,
+            body.model_dump(exclude_none=True),
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    new_version = game.version + 1
+    updated = db.execute(
+        update(models.FootballGame)
+        .where(
+            models.FootballGame.id == game.id,
+            models.FootballGame.version == game.version,
+        )
+        .values(
+            state=next_state,
+            status=next_state["status"],
+            version=new_version,
+            updated_at=models.now(),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if updated.rowcount != 1:
+        db.rollback()
+        raise HTTPException(409, "The match changed; refresh and try again")
+
+    event_state = next_state.get("latestEvent")
+    if next_state.get("eventSequence") != previous_state.get("eventSequence"):
+        db.add(
+            models.FootballGameEvent(
+                game_id=game.id,
+                sequence=new_version,
+                actor_user_id=user.id,
+                event_type=(event_state or {}).get("type", body.action or "input"),
+                payload={
+                    "team": team,
+                    "action": body.action,
+                    "x": body.x,
+                    "y": body.y,
+                },
+                state=next_state,
+            )
+        )
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "The match changed; refresh and try again") from exc
+    db.refresh(game)
+    response = _football_game_response(game, user, db)
+    await room_updates.publish(room_id, game.version)
+    return response
 
 
 @app.post("/rooms/{room_id}/game/restart")
@@ -6931,6 +7082,7 @@ def _room_game_version(db: Session, room: models.PracticeRoom) -> int | None:
         "snooker": models.SnookerGame,
         "ludo": models.LudoGame,
         "whot": models.WhotGame,
+        "football": models.FootballGame,
     }
     game_model = game_models.get(room.game_id)
     if game_model is None:
@@ -7064,6 +7216,40 @@ def _game_response(
             "is_turn": state["turn_user_id"] == user.id and game.status == "active",
         },
         "legal_moves": draughts.legal_moves(state, user.id),
+    }
+
+
+def _football_game_response(
+    game: models.FootballGame,
+    user: models.User,
+    db: Session,
+) -> dict:
+    side = "home" if user.id == game.home_player_id else "away"
+    usernames = {
+        "home": db.scalar(
+            select(models.User.username).where(models.User.id == game.home_player_id)
+        ),
+        "away": db.scalar(
+            select(models.User.username).where(models.User.id == game.away_player_id)
+        ),
+    }
+    display_names = _player_display_names(
+        db,
+        [game.home_player_id, game.away_player_id],
+    )
+    return {
+        "room_id": game.room_id,
+        "game_id": "football",
+        "status": game.status,
+        "version": game.version,
+        "state": game.state,
+        "players": usernames,
+        "player_display_names": {
+            "home": display_names[game.home_player_id],
+            "away": display_names[game.away_player_id],
+        },
+        "room_round": _practice_room_round_response(game.room_id, user.id, db),
+        "viewer": {"user_id": user.id, "side": side},
     }
 
 

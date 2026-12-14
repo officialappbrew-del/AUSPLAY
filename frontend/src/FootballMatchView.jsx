@@ -4,9 +4,9 @@ import {
   FOOTBALL_FIELD,
   makeFootballSubstitution,
   performFootballAction,
+  setFootballTactic,
   selectedFootballPlayer,
   stepFootballMatch,
-  switchFootballPlayer,
 } from "./footballGame.js";
 
 const FIELD = FOOTBALL_FIELD;
@@ -46,26 +46,9 @@ function drawField(context, match) {
   }
 
   for (const player of match.players) {
-    const selected = player.id === match.selectedPlayerId;
-    context.beginPath();
-    context.arc(player.x, player.y, selected ? 15 : 12, 0, Math.PI * 2);
-    context.fillStyle = player.team === "home" ? "#f5c84b" : "#eaf2f8";
-    context.fill();
-    context.lineWidth = selected ? 4 : 2;
-    context.strokeStyle = selected ? "#10202b" : player.team === "home" ? "#7f5a12" : "#526777";
-    context.stroke();
-    context.fillStyle = "#14212a";
-    context.font = "bold 9px system-ui, sans-serif";
-    context.textAlign = "center";
-    context.textBaseline = "middle";
-    context.fillText(String(player.number), player.x, player.y);
-    if (selected) {
-      context.beginPath();
-      context.arc(player.x, player.y, 20, 0, Math.PI * 2);
-      context.strokeStyle = "#ffe681";
-      context.lineWidth = 2;
-      context.stroke();
-    }
+    if (player.sentOff) continue;
+    const selectedId = match.selectedPlayerIds?.[player.team] || match.selectedPlayerId;
+    drawFootballer(context, player, player.id === selectedId);
   }
 
   context.beginPath();
@@ -81,9 +64,141 @@ function drawField(context, match) {
   context.fill();
 }
 
-export default function FootballGame({ playerName = "You", onClose }) {
+function drawFootballer(context, player, selected) {
+  const isHome = player.team === "home";
+  const isGoalkeeper = player.position === "goalkeeper";
+  const jersey = isGoalkeeper
+    ? isHome ? "#2ac082" : "#ff765f"
+    : isHome ? "#f5c84b" : "#f1f5f8";
+  const shorts = isHome ? "#1b2b45" : "#26435b";
+  const socks = isHome ? "#f8d660" : "#e8edf2";
+  const skin = "#bd8059";
+
+  context.save();
+  context.translate(player.x, player.y);
+  context.rotate(player.facing || 0);
+
+  context.fillStyle = "#07150d66";
+  context.beginPath();
+  context.ellipse(-1, 7, 17, 7, 0, 0, Math.PI * 2);
+  context.fill();
+
+  context.lineCap = "round";
+  context.lineJoin = "round";
+  context.lineWidth = 4;
+  context.strokeStyle = shorts;
+  context.beginPath();
+  context.moveTo(-5, -4);
+  context.lineTo(-10, -7);
+  context.lineTo(-15, -8);
+  context.moveTo(-5, 4);
+  context.lineTo(-10, 7);
+  context.lineTo(-15, 8);
+  context.stroke();
+
+  context.lineWidth = 2;
+  context.strokeStyle = socks;
+  context.beginPath();
+  context.moveTo(-10, -7);
+  context.lineTo(-15, -8);
+  context.moveTo(-10, 7);
+  context.lineTo(-15, 8);
+  context.stroke();
+  context.lineWidth = 3;
+  context.strokeStyle = "#17202a";
+  context.beginPath();
+  context.moveTo(-15, -8);
+  context.lineTo(-19, -9);
+  context.moveTo(-15, 8);
+  context.lineTo(-19, 9);
+  context.stroke();
+
+  context.fillStyle = shorts;
+  context.beginPath();
+  context.moveTo(-7, -7);
+  context.lineTo(1, -6);
+  context.lineTo(0, 6);
+  context.lineTo(-7, 7);
+  context.closePath();
+  context.fill();
+
+  context.strokeStyle = skin;
+  context.lineWidth = 4;
+  context.beginPath();
+  context.moveTo(0, -6);
+  context.lineTo(-4, -10);
+  context.lineTo(-8, -9);
+  context.moveTo(0, 6);
+  context.lineTo(-4, 10);
+  context.lineTo(-8, 9);
+  context.stroke();
+
+  context.fillStyle = jersey;
+  context.beginPath();
+  context.moveTo(5, -5);
+  context.lineTo(1, -9);
+  context.lineTo(-6, -7);
+  context.lineTo(-9, -3);
+  context.lineTo(-7, 0);
+  context.lineTo(-9, 3);
+  context.lineTo(-6, 7);
+  context.lineTo(1, 9);
+  context.lineTo(5, 5);
+  context.closePath();
+  context.fill();
+  context.strokeStyle = isHome ? "#9a741e" : "#708394";
+  context.lineWidth = 1.2;
+  context.stroke();
+
+  context.fillStyle = isHome ? "#fff0a8" : "#536b81";
+  context.font = "bold 7px system-ui, sans-serif";
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.fillText(String(player.number), -2, 0);
+
+  context.fillStyle = "#403027";
+  context.beginPath();
+  context.arc(7, 0, 4.4, 0, Math.PI * 2);
+  context.fill();
+  context.fillStyle = skin;
+  context.beginPath();
+  context.arc(8, 0, 3.2, 0, Math.PI * 2);
+  context.fill();
+
+  if (player.yellowCards > 0) {
+    context.fillStyle = "#ffd23f";
+    context.fillRect(-1, -13, 5, 7);
+    context.strokeStyle = "#17202a";
+    context.lineWidth = 0.8;
+    context.strokeRect(-1, -13, 5, 7);
+  }
+  if (selected) {
+    context.fillStyle = "#fff0a8";
+    context.beginPath();
+    context.moveTo(-23, 0);
+    context.lineTo(-18, -4);
+    context.lineTo(-18, 4);
+    context.closePath();
+    context.fill();
+  }
+  context.restore();
+}
+
+export default function FootballGame({
+  playerName = "You",
+  opponentName = "Computer",
+  onClose,
+  online = false,
+  onlineMatch = null,
+  onlineTeam = "home",
+  onOnlineInput,
+}) {
   const canvasRef = useRef(null);
-  const matchRef = useRef(createFootballMatch());
+  const matchRef = useRef(onlineMatch || createFootballMatch());
+  const onlineInputRef = useRef(onOnlineInput);
+  const onlineSendPendingRef = useRef(false);
+  const pendingActionRef = useRef(null);
+  const lastOnlineSendRef = useRef(0);
   const keysRef = useRef(new Set());
   const previousButtonsRef = useRef([]);
   const hasPossessionRef = useRef(true);
@@ -95,6 +210,7 @@ export default function FootballGame({ playerName = "You", onClose }) {
   const [hasPossession, setHasPossession] = useState(true);
   const [matchMinute, setMatchMinute] = useState(0);
   const [phase, setPhase] = useState(matchRef.current.phase);
+  const [tactic, setTactic] = useState(matchRef.current.tactics.home);
   const [outgoingPlayerId, setOutgoingPlayerId] = useState(matchRef.current.selectedPlayerId);
   const [substituteId, setSubstituteId] = useState(
     matchRef.current.substitutes.find((player) => player.team === "home")?.id || "",
@@ -102,7 +218,30 @@ export default function FootballGame({ playerName = "You", onClose }) {
   const [selectedPlayerNumber, setSelectedPlayerNumber] = useState(10);
   const [shotAim, setShotAim] = useState(0);
 
+  useEffect(() => {
+    onlineInputRef.current = onOnlineInput;
+  }, [onOnlineInput]);
+
+  useEffect(() => {
+    if (!online || !onlineMatch) return;
+    matchRef.current = onlineMatch;
+    setScore(onlineMatch.score);
+    setFinished(onlineMatch.status === "finished");
+    setMatchMinute(Math.floor(onlineMatch.matchMinute));
+    setPhase(onlineMatch.phase);
+    const hasTeamPossession = onlineMatch.ball.owner?.team === onlineTeam;
+    hasPossessionRef.current = hasTeamPossession;
+    setHasPossession(hasTeamPossession);
+    setSelectedPlayerNumber(
+      selectedFootballPlayer(onlineMatch, onlineTeam)?.number || 10,
+    );
+  }, [online, onlineMatch, onlineTeam]);
+
   function act(action) {
+    if (online) {
+      pendingActionRef.current = action;
+      return;
+    }
     performFootballAction(matchRef.current, action, { y: shotAimRef.current });
     setSelectedPlayerNumber(selectedFootballPlayer(matchRef.current)?.number || 10);
     hasPossessionRef.current = matchRef.current.ball.owner?.team === "home";
@@ -110,12 +249,14 @@ export default function FootballGame({ playerName = "You", onClose }) {
   }
 
   function restart() {
+    if (online) return;
     matchRef.current = createFootballMatch();
     previousButtonsRef.current = [];
     setScore(matchRef.current.score);
     setFinished(false);
     setMatchMinute(0);
     setPhase(matchRef.current.phase);
+    setTactic(matchRef.current.tactics.home);
     setOutgoingPlayerId(matchRef.current.selectedPlayerId);
     setSubstituteId(matchRef.current.substitutes.find((player) => player.team === "home")?.id || "");
     hasPossessionRef.current = true;
@@ -127,6 +268,7 @@ export default function FootballGame({ playerName = "You", onClose }) {
   }
 
   function substitutePlayer() {
+    if (online) return;
     if (!makeFootballSubstitution(matchRef.current, outgoingPlayerId, substituteId)) {
       setNotice("Substitutions are available at half-time, up to five per match.");
       return;
@@ -136,6 +278,13 @@ export default function FootballGame({ playerName = "You", onClose }) {
     setSubstituteId(nextSubstitute?.id || "");
     setSelectedPlayerNumber(selectedFootballPlayer(matchRef.current)?.number || 10);
     setNotice("Substitution made.");
+  }
+
+  function changeTactic(event) {
+    if (online) return;
+    const nextTactic = event.target.value;
+    if (!setFootballTactic(matchRef.current, nextTactic)) return;
+    setTactic(nextTactic);
   }
 
   useEffect(() => {
@@ -151,6 +300,7 @@ export default function FootballGame({ playerName = "You", onClose }) {
     let previousMinute = -1;
     let previousPhase = matchRef.current.phase;
     let previousSetPiece = "";
+    let previousEventSequence = 0;
     let currentController = "";
 
     const onKeyDown = (event) => {
@@ -239,10 +389,34 @@ export default function FootballGame({ playerName = "You", onClose }) {
       const keyY = Number(keys.has("arrowdown") || keys.has("s"))
         - Number(keys.has("arrowup") || keys.has("w"));
       const magnitude = Math.hypot(keyX, keyY) || 1;
-      stepFootballMatch(matchRef.current, deltaSeconds, gamepadInput || {
+      const input = gamepadInput || {
         x: keyX / magnitude,
         y: keyY / magnitude,
-      });
+      };
+      if (online) {
+        if (
+          time - lastOnlineSendRef.current >= 100
+          && !onlineSendPendingRef.current
+          && onlineInputRef.current
+          && matchRef.current.status === "active"
+        ) {
+          lastOnlineSendRef.current = time;
+          onlineSendPendingRef.current = true;
+          const action = pendingActionRef.current;
+          pendingActionRef.current = null;
+          Promise.resolve(onlineInputRef.current({
+            ...input,
+            action,
+            aim_y: shotAimRef.current,
+          }))
+            .catch((error) => setNotice(`Online input failed: ${error.message}`))
+            .finally(() => {
+              onlineSendPendingRef.current = false;
+            });
+        }
+      } else {
+        stepFootballMatch(matchRef.current, deltaSeconds, input);
+      }
 
       const rect = canvas.getBoundingClientRect();
       const pixelRatio = window.devicePixelRatio || 1;
@@ -257,18 +431,16 @@ export default function FootballGame({ playerName = "You", onClose }) {
 
       const currentScore = matchRef.current.score;
       const previousHomeScore = previousScore.home;
-      const previousAwayScore = previousScore.away;
       if (
         currentScore.home !== previousScore.home
         || currentScore.away !== previousScore.away
       ) {
         previousScore = { ...currentScore };
         setScore(previousScore);
-        setNotice(currentScore.home > previousHomeScore
-          ? "Goal!"
-          : currentScore.away > previousAwayScore
-            ? "The computer scored."
-            : "");
+        const scoringTeam = currentScore.home > previousHomeScore ? "home" : "away";
+        setNotice(online
+          ? (scoringTeam === onlineTeam ? "Your team scored!" : `${opponentName} scored.`)
+          : scoringTeam === "home" ? "Goal!" : "The computer scored.");
       }
       if (matchRef.current.finished !== wasFinished) {
         wasFinished = matchRef.current.finished;
@@ -299,6 +471,7 @@ export default function FootballGame({ playerName = "You", onClose }) {
             corner: "corner kick",
             "goal-kick": "goal kick",
             "free-kick": "free kick",
+            penalty: "penalty kick",
             offside: "indirect free kick for offside",
           };
           setNotice(`${teamName} ${restartNames[currentSetPiece.type]} · play resumes shortly.`);
@@ -306,10 +479,33 @@ export default function FootballGame({ playerName = "You", onClose }) {
           setNotice("");
         }
       }
-      const hasHomePossession = matchRef.current.ball.owner?.team === "home";
-      if (hasHomePossession !== hasPossessionRef.current) {
-        hasPossessionRef.current = hasHomePossession;
-        setHasPossession(hasHomePossession);
+      const currentEvent = matchRef.current.latestEvent;
+      const eventSequence = currentEvent?.sequence || 0;
+      if (eventSequence !== previousEventSequence) {
+        previousEventSequence = eventSequence;
+        if (currentEvent?.type === "foul" || currentEvent?.type === "advantage") {
+          const fouledTeam = currentEvent.fouledTeam === "home" ? "Your team" : "Computer";
+          const restartName = currentEvent.restartType === "penalty" ? "penalty" : "free kick";
+          const cardNotice = currentEvent.card === "red"
+            ? `Second yellow and red card for #${currentEvent.offenderNumber}.`
+            : `Yellow card for #${currentEvent.offenderNumber}.`;
+          setNotice(currentEvent.type === "advantage"
+            ? `Advantage to ${fouledTeam}. ${cardNotice}`
+            : `${cardNotice} ${fouledTeam} awarded a ${restartName}.`);
+        } else if (currentEvent?.type === "advantage-ended") {
+          const fouledTeam = currentEvent.fouledTeam === "home" ? "Your team" : "Computer";
+          const restartName = currentEvent.restartType === "penalty" ? "penalty" : "free kick";
+          setNotice(`Advantage over. ${fouledTeam} awarded a ${restartName}.`);
+        } else if (currentEvent?.type === "advantage-played") {
+          setNotice("Advantage played.");
+        }
+      }
+      const hasTeamPossession = matchRef.current.ball.owner?.team === (
+        online ? onlineTeam : "home"
+      );
+      if (hasTeamPossession !== hasPossessionRef.current) {
+        hasPossessionRef.current = hasTeamPossession;
+        setHasPossession(hasTeamPossession);
       }
       frameId = window.requestAnimationFrame(frame);
     }
@@ -326,21 +522,47 @@ export default function FootballGame({ playerName = "You", onClose }) {
       window.removeEventListener("gamepadconnected", onConnected);
       window.removeEventListener("gamepaddisconnected", onDisconnected);
     };
-  }, []);
+  }, [online, onlineTeam]);
 
-  const selectedPlayer = selectedFootballPlayer(matchRef.current);
+  const selectedPlayer = selectedFootballPlayer(
+    matchRef.current,
+    online ? onlineTeam : "home",
+  );
+  const homeYellows = matchRef.current.players
+    .filter((player) => player.team === "home")
+    .reduce((total, player) => total + player.yellowCards, 0);
+  const awayYellows = matchRef.current.players
+    .filter((player) => player.team === "away")
+    .reduce((total, player) => total + player.yellowCards, 0);
+  const onlineWinnerIds = matchRef.current.winner_user_ids || [];
+  const onlineWinnerLabel = onlineWinnerIds.length === 0
+    ? "Full time · Draw."
+    : onlineWinnerIds.includes(matchRef.current[`${onlineTeam}_player_id`])
+      ? "Full time · You win!"
+      : `Full time · ${opponentName} wins.`;
+  const homeName = online && onlineTeam === "away" ? opponentName : playerName;
+  const awayName = online && onlineTeam === "away" ? playerName : opponentName;
 
   return (
-    <section className="game-section solo-game-section football-game-section" aria-label="11-a-side football">
+    <section
+      className={`game-section ${online ? "football-room-game-section" : "solo-game-section"} football-game-section`}
+      aria-label="11-a-side football"
+    >
       <div className="game-toolbar">
         <div>
-          <p className="eyebrow">11-A-SIDE · VS COMPUTER</p>
-          <h2>{playerName} {score.home} – {score.away} Computer</h2>
+          <p className="eyebrow">
+            {online ? "ONLINE 1V1 · FULL TEAM" : "11-A-SIDE · VS COMPUTER"}
+          </p>
+          <h2>
+            {homeName} {score.home} – {score.away} {awayName}
+          </h2>
         </div>
-        <div className="room-actions">
-          <button className="btn-secondary" type="button" onClick={restart}>Restart match</button>
-          <button className="btn-secondary" type="button" onClick={onClose}>Back to games</button>
-        </div>
+        {!online && (
+          <div className="room-actions">
+            <button className="btn-secondary" type="button" onClick={restart}>Restart match</button>
+            <button className="btn-secondary" type="button" onClick={onClose}>Back to games</button>
+          </div>
+        )}
       </div>
       <div className="football-status-row" role="status" aria-live="polite">
         <span>{controller ? `Controller: ${controller}` : "Controller not detected"}</span>
@@ -349,6 +571,18 @@ export default function FootballGame({ playerName = "You", onClose }) {
         <span>
           {phase === "first-half" ? "First half" : phase === "second-half" ? "Second half" : phase === "halftime" ? "Half-time" : "Full time"}
         </span>
+        {!online && (
+          <label className="football-tactic-control">
+            Tactics
+            <select value={tactic} onChange={changeTactic} aria-label="Team tactics">
+              <option value="balanced">Balanced</option>
+              <option value="attacking">Attacking</option>
+              <option value="defensive">Defensive</option>
+            </select>
+          </label>
+        )}
+        <span>Fouls: {matchRef.current.fouls.home}–{matchRef.current.fouls.away}</span>
+        <span>Yellow cards: {homeYellows}–{awayYellows}</span>
         <span>Shot aim: {shotAim < -0.2 ? "high" : shotAim > 0.2 ? "low" : "center"}</span>
       </div>
       <canvas
@@ -360,7 +594,7 @@ export default function FootballGame({ playerName = "You", onClose }) {
       {phase === "halftime" && (
         <div className="football-match-result football-half-time" role="status">
           <strong>Half-time · The teams are changing ends.</strong>
-          <div className="football-substitution-controls">
+          {!online && <div className="football-substitution-controls">
             <label>
               Replace
               <select
@@ -395,23 +629,33 @@ export default function FootballGame({ playerName = "You", onClose }) {
             >
               Substitute ({5 - matchRef.current.substitutionsUsed.home} left)
             </button>
-          </div>
+          </div>}
         </div>
       )}
       {finished && (
         <div className="football-match-result" role="status">
           <strong>
-            {score.home === score.away
+            {online
+              ? onlineWinnerLabel
+              : score.home === score.away
               ? "Full time · Draw."
               : score.home > score.away
                 ? "Full time · You win!"
                 : "Full time · The computer wins."}
           </strong>
-          <button className="btn" type="button" onClick={restart}>Play again</button>
+          {!online && <button className="btn" type="button" onClick={restart}>Play again</button>}
         </div>
       )}
       <div className="football-match-controls">
-        <strong>{notice || (hasPossession ? "Move into space and attack the right-hand goal." : "Move close and press Square to tackle.")}</strong>
+        <strong>
+          {notice || (matchRef.current.penaltyPending === onlineTeam
+            ? "Penalty kick: press Circle or C to shoot."
+            : hasPossession
+              ? online
+                ? `Move your ${onlineTeam} team into space and attack the current goal.`
+                : "Move into space and attack the current goal."
+              : "Move close and press Square to tackle.")}
+        </strong>
         <span>PS4 pad: left stick move · right stick aim · ✕ pass · ○ shoot · △ switch · □ tackle · L1 through pass</span>
         <span>Keyboard: WASD/arrows move · X pass · Q/E aim · C shoot · V through pass · Z tackle · Tab switch</span>
         {selectedPlayer && <span>Selected player: #{selectedPlayerNumber}</span>}

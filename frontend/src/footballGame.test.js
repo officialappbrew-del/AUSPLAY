@@ -7,6 +7,7 @@ import {
   FOOTBALL_MATCH_MINUTES,
   makeFootballSubstitution,
   performFootballAction,
+  setFootballTactic,
   selectedFootballPlayer,
   stepFootballMatch,
   switchFootballPlayer,
@@ -168,6 +169,7 @@ test("plays two timed halves, changes ends, and finishes at full time", () => {
   assert.equal(goalkeeper.baseX, FOOTBALL_FIELD.width - firstHalfGoalkeeperBaseX);
   assert.equal(match.kickoffTeam, "away");
   assert.equal(match.ball.owner.team, "away");
+  assert.equal(match.tactics.away, "attacking");
 
   while (!match.finished) stepFootballMatch(match, 0.05);
 
@@ -205,6 +207,162 @@ test("through passes target the home team's current attacking direction", () => 
   performFootballAction(match, "through");
 
   assert.ok(match.ball.vx < 0);
+});
+
+test("awards a penalty when a foul occurs in the defending team's box", () => {
+  const match = createFootballMatch();
+  const tackler = selectedFootballPlayer(match);
+  const carrier = match.players.find(
+    (player) => player.team === "away" && player.number === 10,
+  );
+  tackler.x = 120;
+  tackler.y = 340;
+  carrier.x = 110;
+  carrier.y = 340;
+  match.ball = {
+    x: 92,
+    y: 340,
+    vx: 0,
+    vy: 0,
+    owner: { team: "away", playerId: carrier.id },
+    pickupCooldown: 0,
+  };
+
+  performFootballAction(match, "tackle");
+  assert.equal(match.setPiece.type, "penalty");
+  assert.equal(match.setPiece.team, "away");
+
+  while (match.setPiece) stepFootballMatch(match, 0.05);
+  assert.equal(match.penaltyPending, "away");
+  stepFootballMatch(match, 0.05);
+  assert.equal(match.penaltyPending, null);
+  assert.equal(match.ball.owner, null);
+  assert.ok(match.ball.vx < 0);
+});
+
+test("awards a penalty when the computer fouls from behind inside the box", () => {
+  const match = createFootballMatch();
+  const carrier = selectedFootballPlayer(match);
+  carrier.x = 900;
+  carrier.y = 340;
+  const tackler = match.players.find(
+    (player) => player.team === "away" && player.position === "outfield",
+  );
+  for (const player of match.players.filter(
+    (candidate) => candidate.team === "away" && candidate.id !== tackler.id,
+  )) {
+    player.x = 600;
+  }
+  tackler.x = 890;
+  tackler.y = 340;
+  match.ball = {
+    x: 918,
+    y: 340,
+    vx: 0,
+    vy: 0,
+    owner: { team: "home", playerId: carrier.id },
+    pickupCooldown: 0,
+  };
+  match.kickoffGrace = 0;
+
+  stepFootballMatch(match, 0.016);
+
+  assert.equal(match.setPiece.type, "penalty");
+  assert.equal(match.setPiece.team, "home");
+  assert.equal(tackler.yellowCards, 1);
+});
+
+test("requires the awarded team to shoot its penalty", () => {
+  const match = createFootballMatch();
+  const shooter = selectedFootballPlayer(match);
+  match.penaltyPending = "home";
+  match.ball.owner = { team: "home", playerId: shooter.id };
+
+  performFootballAction(match, "pass");
+  assert.equal(match.ball.owner.playerId, shooter.id);
+
+  performFootballAction(match, "shoot");
+  assert.equal(match.ball.owner, null);
+  assert.equal(match.penaltyPending, null);
+  assert.ok(match.ball.vx > 0);
+});
+
+test("plays advantage for a promising attack and awards the foul if possession is lost", () => {
+  const match = createFootballMatch();
+  const tackler = selectedFootballPlayer(match);
+  const carrier = match.players.find(
+    (player) => player.team === "away" && player.number === 10,
+  );
+  tackler.x = 310;
+  tackler.y = 340;
+  carrier.x = 300;
+  carrier.y = 340;
+  match.ball = {
+    x: 282,
+    y: 340,
+    vx: 0,
+    vy: 0,
+    owner: { team: "away", playerId: carrier.id },
+    pickupCooldown: 0,
+  };
+
+  performFootballAction(match, "tackle");
+  assert.equal(match.pendingAdvantage.team, "away");
+  assert.equal(match.setPiece, null);
+
+  match.ball.owner = { team: "home", playerId: tackler.id };
+  stepFootballMatch(match, 0.05);
+  assert.equal(match.pendingAdvantage, null);
+  assert.equal(match.setPiece.type, "free-kick");
+  assert.equal(match.setPiece.team, "away");
+});
+
+test("a second yellow card sends the player off and selects an active teammate", () => {
+  const match = createFootballMatch();
+  const tackler = selectedFootballPlayer(match);
+  const carrier = match.players.find(
+    (player) => player.team === "away" && player.number === 10,
+  );
+  tackler.x = 525;
+  tackler.y = 340;
+  carrier.x = 510;
+  carrier.y = 340;
+  const commitFoul = () => {
+    match.ball = {
+      x: carrier.x,
+      y: carrier.y,
+      vx: 0,
+      vy: 0,
+      owner: { team: "away", playerId: carrier.id },
+      pickupCooldown: 0,
+    };
+    match.setPiece = null;
+    performFootballAction(match, "tackle");
+  };
+
+  commitFoul();
+  assert.equal(tackler.yellowCards, 1);
+  commitFoul();
+
+  assert.equal(tackler.sentOff, true);
+  assert.equal(tackler.yellowCards, 2);
+  assert.notEqual(match.selectedPlayerId, tackler.id);
+  assert.equal(match.fouls.home, 2);
+  assert.equal(match.latestEvent.card, "red");
+});
+
+test("changes player movement speed when switching team tactics", () => {
+  const balanced = createFootballMatch();
+  const attacking = createFootballMatch();
+
+  assert.equal(setFootballTactic(attacking, "attacking"), true);
+  assert.equal(setFootballTactic(attacking, "invalid"), false);
+  stepFootballMatch(balanced, 0.05, { x: 1 });
+  stepFootballMatch(attacking, 0.05, { x: 1 });
+
+  assert.ok(
+    selectedFootballPlayer(attacking).x > selectedFootballPlayer(balanced).x,
+  );
 });
 
 test("awards throw-ins, corners, and goal kicks from the last touch", () => {

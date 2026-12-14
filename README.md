@@ -31,13 +31,19 @@ practice.
 Football is an early local 11-a-side match against the computer. It now has two 45-minute halves
 on an accelerated six-minute match clock, a halftime ends switch, goals, goalkeeper saves, and a
 full-time result. The match includes throw-ins, corner and goal kicks, free kicks for offside or
-fouls from behind, five halftime substitutions, and basic computer passing and support runs.
-Control one player, pass, shoot, tackle, and switch players. In a supported
+fouls from behind, penalty kicks for fouls in the penalty area, advantage play, yellow cards, red
+cards after a second yellow, up to five halftime substitutions, and balanced/attacking/defensive
+tactics. The computer uses support runs and pressure-aware passing. Control one player, pass,
+shoot, tackle, and switch players. In a supported
 desktop browser, connect a PS4/PlayStation pad by a data-capable USB cable or Bluetooth: left
 stick moves, Cross passes, Circle shoots, Square tackles, Triangle switches player, the right
-stick aims shots, and L1 plays a through pass. Keyboard controls are also available. Football is
-still an early local prototype: advantage, cards, penalties, throw-in animation, advanced tactics,
-and online play are not implemented. It has no wagers or payouts.
+stick aims shots, and L1 plays a through pass. Keyboard controls are also available.
+Online Football rooms are free 1v1 matches where each player controls a full 11-player side.
+The server validates team ownership and input ranges,
+calculates movement and match state, and records the result; browser-submitted player positions
+and scores are never trusted. The online version currently supports movement, switching players,
+passing, shooting, tackling, goals, halves, and full time, but does not yet include all local rules
+such as offside, fouls/cards, substitutions, or tactics. Online Football has no wagers or payouts.
 
 For production deployment, follow [DEPLOYMENT.md](./DEPLOYMENT.md).
 

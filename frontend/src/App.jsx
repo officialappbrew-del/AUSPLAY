@@ -69,6 +69,7 @@ function getOrCreateAnalyticsId(storageName, key) {
 const GAME_ARTWORK = {
   chess: "/game-art/chess.svg",
   draughts: "/game-art/draughts.svg",
+  football: "/game-art/football.svg",
   "penalty-shootout": "/game-art/football.svg",
   golf: "/game-art/golf.svg",
   ludo: "/game-art/ludo.svg",
@@ -6042,6 +6043,7 @@ function PlayerProfile({ token, initialProfile, initialProfileLoading, onProfile
 const PLAYER_STATS_GAME_IDS = [
   "chess",
   "draughts",
+  "football",
   "golf",
   "ludo",
   "polo",
@@ -6052,6 +6054,13 @@ const PLAYER_STATS_GAME_IDS = [
 const INITIAL_GAMES = [
   { id: "chess", name: "Chess", players: "2", playable: true },
   { id: "draughts", name: "Draughts", players: "2", playable: true },
+  {
+    id: "football",
+    name: "Online Football",
+    players: "2",
+    playable: true,
+    description: "Control a full 11-player team in a free online match.",
+  },
   { id: "golf", name: "Golf", players: "2-4", playable: true },
   { id: "ludo", name: "Ludo", players: "2-4", playable: true },
   { id: "polo", name: "Polo", players: "2", playable: true },
@@ -6077,6 +6086,7 @@ const INITIAL_GAMES = [
 const GAME_DESCRIPTIONS = {
   chess: "Plan ahead in a classic strategy match.",
   draughts: "Capture pieces and crown your kings.",
+  football: "Control a full 11-player team in a free online match.",
   golf: "Aim, choose your club and master a physics-driven nine-hole course.",
   ludo: "Race your tokens home with fair server-rolled dice.",
   polo: "Ride, swing your mallet, and score in a real-time Polo match.",
@@ -6329,6 +6339,7 @@ function HomeApp() {
     () => window.location.hash === "#admin",
   );
   const authRedirectTimer = useRef(null);
+  const activeGameRef = useRef(activeGame);
   const restoredResumeUsername = useRef("");
   const [selectedSquare, setSelectedSquare] = useState(null);
   const [draughtsBoardRotated, setDraughtsBoardRotated] = useState(false);
@@ -6411,6 +6422,10 @@ function HomeApp() {
       .sort((a, b) => a - b)
       .join(",")
     : "";
+
+  useEffect(() => {
+    activeGameRef.current = activeGame;
+  }, [activeGame]);
 
   useEffect(() => {
     if (!waitingRoom?.whot_rules) {
@@ -6808,7 +6823,7 @@ function HomeApp() {
       try {
         const latest = await api.getPracticeGame(session.token, roomId);
         if (!stopped) {
-          setActiveGame(latest);
+          applyRoomGameUpdate(latest);
           setGameApiError("");
         }
       } catch (err) {
@@ -7050,6 +7065,20 @@ function HomeApp() {
     saveReadInvitationKeys(nextKeys);
   }
 
+  function applyRoomGameUpdate(game) {
+    const current = activeGameRef.current;
+    if (
+      current?.room_id === game.room_id
+      && Number.isFinite(current.version)
+      && current.version > game.version
+    ) {
+      return current;
+    }
+    activeGameRef.current = game;
+    setActiveGame(game);
+    return game;
+  }
+
   async function openGame(room) {
     setNotice("");
     const cachedGame = readCachedRoomGame(session.username, room.id);
@@ -7235,7 +7264,7 @@ function HomeApp() {
   async function createRoom(e) {
     e.preventDefault();
     setNotice("");
-    const stakeKobo = nairaToKobo(roomStake);
+    const stakeKobo = gameId === "football" ? 0 : nairaToKobo(roomStake);
     if (!Number.isInteger(stakeKobo) || stakeKobo < 0 || (stakeKobo > 0 && stakeKobo < 100)) {
       setNotice("Enter 0 for a free room or a stake of at least NGN 1.00 per player.");
       return;
@@ -7673,7 +7702,7 @@ function HomeApp() {
     setGameRefreshPending(true);
     try {
       const latest = await api.getPracticeGame(session.token, activeGame.room_id);
-      setActiveGame(latest);
+      applyRoomGameUpdate(latest);
       setGameApiError("");
     } catch (err) {
       setGameApiError(err.message);
@@ -7688,7 +7717,9 @@ function HomeApp() {
     setSelectedSquare(null);
   }
 
-  const playerOptions = ["draughts", "chess", "polo", "snooker"].includes(gameId) ? [2] : [2, 3, 4];
+  const playerOptions = ["draughts", "chess", "polo", "snooker", "football"].includes(gameId)
+    ? [2]
+    : [2, 3, 4];
   const selectedGame = games.find((game) => game.id === selectedGameFilter);
   const canInviteReplacement = Boolean(
     activeGame?.room_round?.viewer_is_host
@@ -7795,6 +7826,7 @@ function HomeApp() {
     }
     setGameId(game.id);
     setMaxPlayers(2);
+    if (game.id === "football") setRoomStake("0");
     setSelectedGameFilter(game.id);
     setRoomGameFilter(game.id);
     setShowSelectedGameOptions(true);
@@ -8001,6 +8033,8 @@ function HomeApp() {
               key={g.id}
               aria-label={`${g.name}${g.id === "penalty-shootout"
                 ? ", 11-a-side football against the computer"
+                : g.id === "football"
+                  ? ", 11-a-side football for two online players"
                 : g.soloOnly
                   ? ", solo practice"
                   : g.playable
@@ -8017,6 +8051,8 @@ function HomeApp() {
               <span className={`game-availability ${g.playable ? "ready" : ""}`}>
                 {g.id === "penalty-shootout"
                   ? "11-a-side · vs computer"
+                  : g.id === "football"
+                    ? "Online 1v1"
                   : g.soloOnly
                     ? "Solo practice"
                     : g.playable
@@ -8028,6 +8064,8 @@ function HomeApp() {
                 <span className="game-player-count">
                   {g.id === "penalty-shootout"
                     ? "11 players per team"
+                    : g.id === "football"
+                      ? "11 players per team · 2 players online"
                     : g.soloOnly
                       ? "Solo practice"
                       : g.playable
@@ -8045,6 +8083,8 @@ function HomeApp() {
               >
                 {g.id === "penalty-shootout"
                   ? "Play Football"
+                  : g.id === "football"
+                    ? "Play online"
                   : g.soloOnly
                     ? "Play solo"
                     : g.playable
@@ -8064,9 +8104,11 @@ function HomeApp() {
               <ActionButton className="btn" onClick={playSelectedGameWithOthers}>
                 Play with others
               </ActionButton>
-              <ActionButton className="btn" onClick={() => openSoloGame(selectedGame.id)}>
-                Play {selectedGame.name} solo vs computer
-              </ActionButton>
+              {selectedGame.id !== "football" && (
+                <ActionButton className="btn" onClick={() => openSoloGame(selectedGame.id)}>
+                  Play {selectedGame.name} solo vs computer
+                </ActionButton>
+              )}
             </div>
           </div>
         )}
@@ -8335,6 +8377,7 @@ function HomeApp() {
               <select value={gameId} onChange={(e) => {
                 setGameId(e.target.value);
                 setMaxPlayers(2);
+                if (e.target.value === "football") setRoomStake("0");
                 setSelectedGameFilter(e.target.value);
                 setRoomGameFilter(e.target.value);
                 setShowSelectedGameOptions(false);
@@ -8396,13 +8439,14 @@ function HomeApp() {
               </select>
             </label>
             <label>
-              Stake per player (NGN; 0 for free)
+              {gameId === "football" ? "Online football is free to play" : "Stake per player (NGN; 0 for free)"}
               <input
                 type="number"
                 min="0"
                 max="500000"
                 step="0.01"
                 value={roomStake}
+                disabled={gameId === "football"}
                 onChange={(event) => setRoomStake(event.target.value)}
               />
             </label>
@@ -8415,7 +8459,9 @@ function HomeApp() {
               <span>Make this room public so any player can find and join it</span>
             </label>
             <p className="section-note">
-              Private by default. Invite players by username after creating. Default Whot rules start when a second player joins; changing any Whot rule requires everyone to agree. Other matches start when a second player joins. Stakes are reserved when the match starts.
+              {gameId === "football"
+                ? "Online Football is always free. Create a public room or invite one other player; each of you controls a full team."
+                : "Private by default. Invite players by username after creating. Default Whot rules start when a second player joins; changing any Whot rule requires everyone to agree. Other matches start when a second player joins. Stakes are reserved when the match starts."}
             </p>
             <ActionButton className="btn" type="submit" loading={creatingRoom}>
               {creatingRoom ? "Creating..." : "Create room"}
@@ -8480,7 +8526,10 @@ function HomeApp() {
               const availability = getRoomAvailability(room);
               const gameName = games.find((game) => game.id === room.game_id)?.name || room.game_id;
               const canEditStake = Boolean(
-                session && room.viewer_is_host && room.game_status === "not_started",
+                session
+                && room.viewer_is_host
+                && room.game_status === "not_started"
+                && room.game_id !== "football",
               );
               return (
                 <div
@@ -8981,7 +9030,37 @@ function HomeApp() {
               />
             </div>
           )}
-          {activeGame.game_id === "snooker" ? (
+          {activeGame.game_id === "football" ? (
+            <FootballGame
+              online
+              onlineMatch={activeGame.state}
+              onlineTeam={activeGame.viewer.side}
+              playerName={
+                activeGame.player_display_names?.[activeGame.viewer.side]
+                || activeGame.players[activeGame.viewer.side]
+              }
+              opponentName={
+                activeGame.player_display_names?.[
+                  activeGame.viewer.side === "home" ? "away" : "home"
+                ]
+                || activeGame.players[
+                  activeGame.viewer.side === "home" ? "away" : "home"
+                ]
+              }
+              onOnlineInput={(input) => api.submitFootballInput(
+                session.token,
+                activeGame.room_id,
+                input,
+              ).then((updated) => {
+                applyRoomGameUpdate(updated);
+                setGameApiError("");
+                return updated;
+              }).catch((error) => {
+                setGameApiError(error.message);
+                throw error;
+              })}
+            />
+          ) : activeGame.game_id === "snooker" ? (
             activeGame.state.mode === "table" ? (
               <SnookerTable
                 game={activeGame}

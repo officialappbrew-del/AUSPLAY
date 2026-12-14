@@ -15,6 +15,7 @@ const MATCH_MINUTES_PER_REAL_SECOND = 0.25;
 const HALFTIME_SECONDS = 12;
 const SET_PIECE_DELAY_SECONDS = 1.25;
 const MAX_SUBSTITUTIONS = 5;
+const FOOTBALL_TACTICS = new Set(["balanced", "attacking", "defensive"]);
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
 function createTeam(team, formation) {
@@ -23,6 +24,9 @@ function createTeam(team, formation) {
     team,
     number: number === 0 ? 1 : number + 1,
     position: number === 0 ? "goalkeeper" : "outfield",
+    facing: team === "home" ? 0 : Math.PI,
+    yellowCards: 0,
+    sentOff: false,
     x,
     y,
     baseX: x,
@@ -36,6 +40,9 @@ function createSubstitutes(team) {
     team,
     number: index + 12,
     position: "outfield",
+    facing: team === "home" ? 0 : Math.PI,
+    yellowCards: 0,
+    sentOff: false,
     x: 0,
     y: 0,
     baseX: 0,
@@ -54,6 +61,7 @@ function kickoff(match, team) {
   if (!forward) return;
   forward.x = attackDirection > 0 ? 500 : 550;
   forward.y = 340;
+  forward.facing = attackDirection > 0 ? 0 : Math.PI;
   match.ball = {
     x: 525,
     y: 340,
@@ -73,6 +81,7 @@ function kickoff(match, team) {
   match.setPiece = null;
   match.restartRemaining = 0;
   match.lastTouchTeam = team;
+  match.penaltyPending = null;
 }
 
 export function createFootballMatch() {
@@ -100,13 +109,20 @@ export function createFootballMatch() {
     restartRemaining: 0,
     lastTouchTeam: null,
     pendingOffsidePlayerId: null,
+    pendingAdvantage: null,
+    penaltyPending: null,
+    fouls: { home: 0, away: 0 },
+    tactics: { home: "balanced", away: "balanced" },
+    latestEvent: null,
+    eventSequence: 0,
   };
   kickoff(match, "home");
   return match;
 }
 
-export function selectedFootballPlayer(match) {
-  return match.players.find((player) => player.id === match.selectedPlayerId);
+export function selectedFootballPlayer(match, team = "home") {
+  const selectedId = match.selectedPlayerIds?.[team] || match.selectedPlayerId;
+  return match.players.find((player) => player.id === selectedId);
 }
 
 export function makeFootballSubstitution(match, outgoingPlayerId, substituteId) {
@@ -120,6 +136,7 @@ export function makeFootballSubstitution(match, outgoingPlayerId, substituteId) 
   if (
     !outgoing
     || outgoing.team !== "home"
+    || outgoing.sentOff
     || !substitute
     || substitute.team !== outgoing.team
     || match.substitutionsUsed.home >= MAX_SUBSTITUTIONS
@@ -144,9 +161,19 @@ export function makeFootballSubstitution(match, outgoingPlayerId, substituteId) 
   return true;
 }
 
+export function setFootballTactic(match, tactic) {
+  if (match.finished || !FOOTBALL_TACTICS.has(tactic)) return false;
+  match.tactics.home = tactic;
+  return true;
+}
+
 export function switchFootballPlayer(match) {
   const candidates = match.players.filter(
-    (player) => player.team === "home" && player.position === "outfield",
+    (player) => (
+      player.team === "home"
+      && player.position === "outfield"
+      && !player.sentOff
+    ),
   );
   const closest = candidates
     .filter((player) => player.id !== match.selectedPlayerId)
@@ -161,7 +188,18 @@ export function performFootballAction(match, action, aim = {}) {
   }
   const player = selectedFootballPlayer(match);
   if (!player) return match;
+  if (
+    match.pendingAdvantage
+    && match.ball.owner?.team
+    && match.ball.owner.team !== match.pendingAdvantage.team
+  ) {
+    resolveAdvantage(match);
+    return match;
+  }
   const ownsBall = match.ball.owner?.playerId === player.id;
+  if (player.sentOff) return match;
+  if (match.penaltyPending && match.penaltyPending !== player.team && action !== "switch") return match;
+  if (match.penaltyPending === player.team && action !== "shoot" && action !== "switch") return match;
 
   if (action === "switch") return switchFootballPlayer(match);
   if (action === "tackle") {
@@ -170,18 +208,20 @@ export function performFootballAction(match, action, aim = {}) {
       : null;
     if (awayCarrier && distance(player, match.ball) < 48) {
       if (distance(player, awayCarrier) < 28 && isBehindCarrier(match, player, awayCarrier)) {
-        beginRestart(match, "free-kick", "away", match.ball.x, match.ball.y);
+        callFoul(match, player, "away", match.ball.x, match.ball.y);
         return match;
       }
       match.ball.owner = { team: "home", playerId: player.id };
       match.lastTouchTeam = "home";
       match.pendingOffsidePlayerId = null;
+      match.pendingAdvantage = null;
       match.ball.vx = 0;
       match.ball.vy = 0;
     } else if (!match.ball.owner && distance(player, match.ball) < 48) {
       match.ball.owner = { team: "home", playerId: player.id };
       match.lastTouchTeam = "home";
       match.pendingOffsidePlayerId = null;
+      match.pendingAdvantage = null;
       match.ball.vx = 0;
       match.ball.vy = 0;
     }
@@ -213,6 +253,7 @@ export function performFootballAction(match, action, aim = {}) {
   match.ball.owner = null;
   match.ball.pickupCooldown = action === "shoot" ? 0.45 : 0.2;
   match.lastTouchTeam = "home";
+  if (action === "shoot") match.penaltyPending = null;
   return match;
 }
 
@@ -226,11 +267,17 @@ export function stepFootballMatch(match, deltaSeconds, controls = {}) {
       for (const player of match.players) {
         player.x = FOOTBALL_FIELD.width - player.x;
         player.baseX = FOOTBALL_FIELD.width - player.baseX;
+        player.facing = Math.PI - player.facing;
       }
       match.ball.x = FOOTBALL_FIELD.width - match.ball.x;
       match.ball.vx *= -1;
       match.homeAttackDirection *= -1;
       match.phase = "second-half";
+      match.tactics.away = match.score.away < match.score.home
+        ? "attacking"
+        : match.score.away > match.score.home
+          ? "defensive"
+          : "balanced";
       kickoff(match, "away");
     }
     return match;
@@ -250,12 +297,20 @@ export function stepFootballMatch(match, deltaSeconds, controls = {}) {
 
   const nextMinute = match.matchMinute + dt * MATCH_MINUTES_PER_REAL_SECOND;
   if (match.phase === "first-half" && nextMinute >= FOOTBALL_HALF_MINUTES) {
+    if (match.pendingAdvantage) {
+      resolveAdvantage(match);
+      return match;
+    }
     match.matchMinute = FOOTBALL_HALF_MINUTES;
     match.phase = "halftime";
     match.halftimeRemaining = HALFTIME_SECONDS;
     return match;
   }
   if (match.phase === "second-half" && nextMinute >= FOOTBALL_MATCH_MINUTES) {
+    if (match.pendingAdvantage) {
+      resolveAdvantage(match);
+      return match;
+    }
     match.matchMinute = FOOTBALL_MATCH_MINUTES;
     match.phase = "full-time";
     match.finished = true;
@@ -264,12 +319,31 @@ export function stepFootballMatch(match, deltaSeconds, controls = {}) {
   match.matchMinute = nextMinute;
   match.elapsed += dt;
   match.kickoffGrace = Math.max(0, match.kickoffGrace - dt);
+  if (match.pendingAdvantage) {
+    if (
+      match.ball.owner?.team
+      && match.ball.owner.team !== match.pendingAdvantage.team
+    ) {
+      resolveAdvantage(match);
+      return match;
+    }
+    match.pendingAdvantage.remaining -= dt;
+    if (match.pendingAdvantage.remaining <= 0) {
+      match.pendingAdvantage = null;
+      recordEvent(match, { type: "advantage-played" });
+    }
+  }
   const homePlayer = selectedFootballPlayer(match);
-  if (homePlayer) {
+  if (homePlayer && !homePlayer.sentOff) {
+    const homeSpeed = match.tactics.home === "attacking"
+      ? PLAYER_SPEED * 1.12
+      : match.tactics.home === "defensive"
+        ? PLAYER_SPEED * 0.9
+        : PLAYER_SPEED;
     moveToward(homePlayer, {
-      x: homePlayer.x + clamp(controls.x || 0, -1, 1) * PLAYER_SPEED * dt,
-      y: homePlayer.y + clamp(controls.y || 0, -1, 1) * PLAYER_SPEED * dt,
-    }, PLAYER_SPEED * dt);
+      x: homePlayer.x + clamp(controls.x || 0, -1, 1) * homeSpeed * dt,
+      y: homePlayer.y + clamp(controls.y || 0, -1, 1) * homeSpeed * dt,
+    }, homeSpeed * dt);
   }
 
   let owner = match.players.find((player) => player.id === match.ball.owner?.playerId);
@@ -279,19 +353,22 @@ export function stepFootballMatch(match, deltaSeconds, controls = {}) {
     match.kickoffGrace === 0
     && owner?.team === "home"
     && closestAway
-    && distance(closestAway, match.ball) < 22
+    && distance(closestAway, match.ball) < 32
   ) {
     if (isBehindCarrier(match, closestAway, owner)) {
-      beginRestart(match, "free-kick", "home", match.ball.x, match.ball.y);
-      return match;
+      callFoul(match, closestAway, "home", match.ball.x, match.ball.y);
+      if (!match.pendingAdvantage) return match;
+    } else {
+      match.ball.owner = { team: "away", playerId: closestAway.id };
+      match.lastTouchTeam = "away";
+      match.pendingOffsidePlayerId = null;
+      closestAway.aiHold = 0;
+      owner = closestAway;
     }
-    match.ball.owner = { team: "away", playerId: closestAway.id };
-    match.lastTouchTeam = "away";
-    closestAway.aiHold = 0;
-    owner = closestAway;
   }
 
   for (const player of match.players) {
+    if (player.sentOff) continue;
     if (player.position === "goalkeeper") {
       moveToward(player, {
         x: player.baseX,
@@ -302,8 +379,10 @@ export function stepFootballMatch(match, deltaSeconds, controls = {}) {
     if (player.id === homePlayer?.id || player.id === owner?.id) continue;
     if (owner && player.team === owner.team) {
       const direction = attackDirectionFor(match, player.team);
+      const tactic = match.tactics[player.team];
+      const supportDistance = tactic === "attacking" ? 100 : tactic === "defensive" ? 25 : 55;
       const supportTarget = {
-        x: player.baseX + direction * 55,
+        x: player.baseX + direction * supportDistance,
         y: player.baseY + clamp(match.ball.y - player.baseY, -90, 90) * 0.3,
       };
       moveToward(player, supportTarget, 75 * dt);
@@ -329,8 +408,12 @@ export function stepFootballMatch(match, deltaSeconds, controls = {}) {
     const distanceToGoal = Math.abs(goalX - owner.x);
     const nearestDefender = closestPlayer(match, "home", false);
     const passTarget = findPassTargetForTeam(match, owner, "away");
-    const underPressure = nearestDefender && distance(nearestDefender, owner) < 105;
-    if (
+    const pressureDistance = match.tactics.away === "attacking" ? 130 : 105;
+    const underPressure = nearestDefender && distance(nearestDefender, owner) < pressureDistance;
+    if (match.penaltyPending === "away") {
+      releaseBall(match, owner, { x: goalX, y: FOOTBALL_FIELD.height / 2 }, 620, "away");
+      match.penaltyPending = null;
+    } else if (
       passTarget
       && distanceToGoal > 250
       && (underPressure || owner.aiHold > 2.2)
@@ -377,6 +460,13 @@ export function stepFootballMatch(match, deltaSeconds, controls = {}) {
         match.ball.owner = { team: nearest.team, playerId: nearest.id };
         match.lastTouchTeam = nearest.team;
         match.pendingOffsidePlayerId = null;
+        if (
+          match.pendingAdvantage
+          && match.pendingAdvantage.team !== nearest.team
+        ) {
+          resolveAdvantage(match);
+          return match;
+        }
       }
     }
   }
@@ -449,6 +539,8 @@ function resolveGoal(match, side) {
     return true;
   }
   match.score[scoringTeam] += 1;
+  match.pendingAdvantage = null;
+  match.penaltyPending = null;
   afterGoal(match, defendingTeam);
   return true;
 }
@@ -466,12 +558,22 @@ function beginRestart(match, type, team, x, y) {
   match.restartRemaining = SET_PIECE_DELAY_SECONDS;
   match.ball = { x, y, vx: 0, vy: 0, owner: null, pickupCooldown: 0 };
   match.pendingOffsidePlayerId = null;
+  match.pendingAdvantage = null;
+  match.penaltyPending = null;
 }
 
 function takeRestart(match) {
   const restart = match.setPiece;
   if (!restart) return;
-  const taker = closestPlayer(match, restart.team, false);
+  const selected = restart.team === "home" ? selectedFootballPlayer(match) : null;
+  const taker = (
+    restart.type === "penalty"
+    && selected
+    && !selected.sentOff
+    && selected.position !== "goalkeeper"
+  )
+    ? selected
+    : closestPlayer(match, restart.team, false);
   if (!taker) {
     throw new Error(`No outfield player available for ${restart.type} restart`);
   }
@@ -481,9 +583,83 @@ function takeRestart(match) {
   match.ball.x = restart.x;
   match.ball.y = restart.y;
   match.lastTouchTeam = restart.team;
+  taker.aiHold = 0;
   match.kickoffGrace = 0.6;
+  match.penaltyPending = restart.type === "penalty" ? restart.team : null;
   match.setPiece = null;
   match.restartRemaining = 0;
+}
+
+function callFoul(match, offender, fouledTeam, x, y) {
+  match.fouls[offender.team] += 1;
+  offender.yellowCards += 1;
+  const card = offender.yellowCards >= 2 ? "red" : "yellow";
+  if (card === "red") offender.sentOff = true;
+  if (offender.id === match.selectedPlayerId && offender.sentOff) {
+    switchFootballPlayer(match);
+  }
+
+  const penalty = isInsidePenaltyArea(match, offender.team, x, y);
+  const restartType = penalty ? "penalty" : "free-kick";
+  const restartSpot = penalty ? penaltySpot(match, offender.team) : { x, y };
+  const event = {
+    fouledTeam,
+    offenderId: offender.id,
+    offenderNumber: offender.number,
+    card,
+    restartType,
+  };
+  if (
+    !penalty
+    && match.ball.owner?.team === fouledTeam
+    && isPromisingAttack(match, fouledTeam, x)
+  ) {
+    match.pendingAdvantage = {
+      ...event,
+      team: fouledTeam,
+      x: restartSpot.x,
+      y: restartSpot.y,
+      remaining: 1.8,
+    };
+    recordEvent(match, { ...event, type: "advantage" });
+    return;
+  }
+
+  beginRestart(match, restartType, fouledTeam, restartSpot.x, restartSpot.y);
+  recordEvent(match, { ...event, type: "foul" });
+}
+
+function isInsidePenaltyArea(match, defendingTeam, x, y) {
+  if (y < 205 || y > 475) return false;
+  const goalOnLeft = attackDirectionFor(match, defendingTeam) > 0;
+  return goalOnLeft ? x <= 160 : x >= FOOTBALL_FIELD.width - 160;
+}
+
+function penaltySpot(match, defendingTeam) {
+  const goalOnLeft = attackDirectionFor(match, defendingTeam) > 0;
+  return {
+    x: goalOnLeft ? 125 : FOOTBALL_FIELD.width - 125,
+    y: FOOTBALL_FIELD.height / 2,
+  };
+}
+
+function isPromisingAttack(match, team, x) {
+  const direction = attackDirectionFor(match, team);
+  const goalX = direction > 0 ? FOOTBALL_FIELD.width : 0;
+  return Math.abs(goalX - x) <= 350;
+}
+
+function resolveAdvantage(match) {
+  const advantage = match.pendingAdvantage;
+  if (!advantage) return;
+  match.pendingAdvantage = null;
+  beginRestart(match, advantage.restartType, advantage.team, advantage.x, advantage.y);
+  recordEvent(match, { ...advantage, type: "advantage-ended" });
+}
+
+function recordEvent(match, event) {
+  match.eventSequence += 1;
+  match.latestEvent = { ...event, sequence: match.eventSequence };
 }
 
 function attackDirectionFor(match, team) {
@@ -504,6 +680,7 @@ function isOffsidePosition(match, passer, receiver, team) {
   const secondLastDefender = defenders[1];
   return Boolean(
     secondLastDefender
+    && !receiver.sentOff
     && direction * (receiver.x - secondLastDefender.x) > 0,
   );
 }
@@ -531,6 +708,7 @@ function findPassTargetForTeam(match, player, team) {
       candidate.team === team
       && candidate.id !== player.id
       && candidate.position !== "goalkeeper"
+      && !candidate.sentOff
     ),
   );
   return teammates
@@ -549,6 +727,7 @@ function findThroughTarget(match, player) {
     .filter((candidate) => (
       candidate.team === "home"
       && candidate.position !== "goalkeeper"
+      && !candidate.sentOff
       && attackDirection * (candidate.x - player.x) > 35
     ))
     .sort((a, b) => distance(a, player) - distance(b, player))[0]
@@ -558,7 +737,9 @@ function findThroughTarget(match, player) {
 function closestPlayer(match, team, includeGoalkeeper = true) {
   return match.players
     .filter((player) => (
-      player.team === team && (includeGoalkeeper || player.position !== "goalkeeper")
+      player.team === team
+      && !player.sentOff
+      && (includeGoalkeeper || player.position !== "goalkeeper")
     ))
     .sort((a, b) => distance(a, match.ball) - distance(b, match.ball))[0];
 }
@@ -567,6 +748,7 @@ function moveToward(player, target, maxDistance) {
   const dx = target.x - player.x;
   const dy = target.y - player.y;
   const distanceToTarget = Math.hypot(dx, dy);
+  if (distanceToTarget > 0) player.facing = Math.atan2(dy, dx);
   if (distanceToTarget <= maxDistance || distanceToTarget === 0) {
     player.x = target.x;
     player.y = target.y;

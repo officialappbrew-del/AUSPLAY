@@ -551,6 +551,8 @@ textarea { width:100%; min-height:96px; resize:vertical; border-radius:8px; bord
 .football-game-section { max-width:1420px !important; }
 .football-status-row { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px 18px; margin:-12px 0 14px; color:var(--muted); font-size:14px; }
 .football-match-clock { color:var(--accent); font-variant-numeric:tabular-nums; font-weight:800; }
+.football-tactic-control { display:inline-flex; align-items:center; gap:6px; color:var(--muted); }
+.football-tactic-control select { padding:5px 8px; border:1px solid var(--border); border-radius:7px; background:var(--surface); color:var(--text); }
 .football-pitch { display:block; width:100%; aspect-ratio:1050 / 680; border:1px solid #6c9075; border-radius:12px; background:#24663d; touch-action:none; }
 .football-match-controls { display:grid; gap:6px; margin-top:14px; padding:14px 16px; border:1px solid var(--border); border-radius:10px; background:var(--surface); }
 .football-match-controls strong { color:var(--text); }

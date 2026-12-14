@@ -656,6 +656,40 @@ class SnookerGameEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class FootballGame(Base):
+    __tablename__ = "football_games"
+    __table_args__ = (
+        Index(
+            "ix_football_games_finished_updated_at",
+            "updated_at",
+            postgresql_where=text("status = 'finished'"),
+            sqlite_where=text("status = 'finished'"),
+        ),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    room_id: Mapped[int] = mapped_column(ForeignKey("practice_rooms.id"), unique=True)
+    home_player_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    away_player_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    state: Mapped[dict[str, Any]] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    version: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FootballGameEvent(Base):
+    __tablename__ = "football_game_events"
+    __table_args__ = (UniqueConstraint("game_id", "sequence"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    game_id: Mapped[int] = mapped_column(ForeignKey("football_games.id"), index=True)
+    sequence: Mapped[int] = mapped_column(Integer)
+    actor_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    event_type: Mapped[str] = mapped_column(String(24))
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON)
+    state: Mapped[dict[str, Any]] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class PracticeGameEvent(Base):
     __tablename__ = "practice_game_events"
     __table_args__ = (UniqueConstraint("game_id", "sequence"),)
